@@ -1,0 +1,969 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Godot;
+using WizardsChess.AI;
+using WizardsChess.Audio;
+using WizardsChess.Core;
+using WizardsChess.UI;
+using WizardsChess.Visuals;
+
+namespace WizardsChess.Controllers;
+
+public partial class GameController : Node3D
+{
+    private ChessBoard _board = new();
+    private readonly ChessAI _ai = new();
+    private CancellationTokenSource? _aiCts;
+
+    private ChessMaterialLibrary _materials = null!;
+    private PieceFactory _pieceFactory = null!;
+    private CathedralBuilder _cathedral = null!;
+    private ChessBoard3D _board3D = null!;
+    private ShatterSystem _shatterSystem = null!;
+    private CathedralAudio _audio = null!;
+    private OrbitCameraController _cameraCtrl = null!;
+    private HudController _hud = null!;
+    private Node3D _piecesRoot = null!;
+
+    private readonly Dictionary<string, Piece3D> _pieceNodes = new();
+    private readonly List<MoveLogEntry> _moveLog = new();
+    private readonly List<string> _positionHistory = new();
+    private MoveLogEntry? _lastWhiteMove;
+    private MoveLogEntry? _lastBlackMove;
+
+    private bool _whiteIsAi;
+    private bool _blackIsAi;
+    private AiDifficulty _aiDifficulty = AiDifficulty.Medium;
+    private AiTelemetry _lastTelemetry = new("3+Q", 0, 0);
+    private bool _aiThinking;
+    private int _gameSessionId;
+    private int _capturedWhiteCount;
+    private int _capturedBlackCount;
+
+    private string? _selectedSquare;
+    private List<ChessMove> _validMoves = new();
+
+    // Pointer / Drag state
+    private bool _isOrbitDragging;
+    private bool _isDraggingPiece;
+    private Piece3D? _draggedPiece;
+    private string? _draggedFromSquare;
+    private string? _dragHoverSquare;
+    private float _dragDistance;
+    private Vector2 _prevPointer;
+    private static readonly Plane BoardPlane = new(Vector3.Up, 0f);
+
+    // Procedural animation state
+    private ActiveAnimation? _activeAnim;
+    private float _elapsed;
+    private readonly Random _rng = new();
+
+    private enum AnimKind { Glide, AttackShatter, SnapBack }
+
+    private sealed class ActiveAnimation
+    {
+        public AnimKind Kind;
+        public Piece3D Attacker = null!;
+        public Piece3D? Defender;
+        public Piece3D? CastlingRook;
+        public Vector3 StartPos;
+        public Vector3 EndPos;
+        public Vector3 StrikePoint;
+        public Vector3 RookStart;
+        public Vector3 RookEnd;
+        public ChessMove Move;
+        public float Elapsed;
+        public float Duration;
+        public bool Shattered;
+    }
+
+    public override void _Ready()
+    {
+        // Random 50/50 side assignment
+        bool startAsWhite = _rng.NextDouble() < 0.5;
+        _whiteIsAi = !startAsWhite;
+        _blackIsAi = startAsWhite;
+
+        _materials = new ChessMaterialLibrary();
+        _pieceFactory = new PieceFactory(_materials);
+
+        _cathedral = new CathedralBuilder { Name = "Cathedral" };
+        AddChild(_cathedral);
+        _cathedral.Build(_materials);
+
+        _board3D = new ChessBoard3D { Name = "ChessBoard3D" };
+        AddChild(_board3D);
+        _board3D.Build(_materials);
+
+        _piecesRoot = new Node3D { Name = "Pieces" };
+        AddChild(_piecesRoot);
+
+        _shatterSystem = new ShatterSystem { Name = "ShatterSystem" };
+        AddChild(_shatterSystem);
+
+        _audio = new CathedralAudio { Name = "CathedralAudio" };
+        AddChild(_audio);
+
+        _cameraCtrl = new OrbitCameraController { Name = "OrbitCamera" };
+        AddChild(_cameraCtrl);
+        _cameraCtrl.InitializeOrientation(PlayerControlsBlackOnly());
+
+        _hud = new HudController { Name = "HudController" };
+        AddChild(_hud);
+        BindHudEvents();
+
+        _positionHistory.Add(_board.GetPositionKey());
+        SyncPiecesWithBoard();
+        _hud.SetCameraLabel(_cameraCtrl.CurrentPresetName);
+        _hud.SetSoundEnabled(_audio.Enabled);
+        _hud.RenderMoveLog(_moveLog, ChessEvaluators.DetectGamePhase(_board, _moveLog.Count));
+        UpdateHudStatus();
+        AnnounceAssignedSide();
+
+        if (IsAiTurn())
+        {
+            ScheduleAiMove(0.75);
+        }
+    }
+
+    private void BindHudEvents()
+    {
+        _hud.SideControllerToggled += ToggleSideController;
+        _hud.DifficultyChanged += OnDifficultyChanged;
+        _hud.UndoRequested += UndoMove;
+        _hud.CameraCycleRequested += () =>
+        {
+            string name = _cameraCtrl.CyclePreset(PlayerControlsBlackOnly());
+            _hud.SetCameraLabel(name);
+            _audio.PlaySelect();
+        };
+        _hud.SoundToggled += () =>
+        {
+            _audio.Enabled = !_audio.Enabled;
+            _hud.SetSoundEnabled(_audio.Enabled);
+            if (_audio.Enabled) _audio.PlaySelect();
+        };
+        _hud.ResetRequested += () =>
+        {
+            ResetGame();
+            _audio.PlayMove();
+        };
+        _hud.QuitRequested += () =>
+        {
+            CancelAi();
+            GetTree().Quit();
+        };
+        _hud.CopyPgnRequested += () =>
+        {
+            if (_moveLog.Count == 0) return;
+            string pgn = ChessBoard.BuildPgn(_moveLog);
+            DisplayServer.ClipboardSet(pgn);
+            _audio.PlaySelect();
+        };
+        _hud.MoveLogHovered += (fromSq, toSq) => _board3D.ShowLogHoverHighlights(fromSq, toSq);
+        _hud.MoveLogHoverExited += () => _board3D.ClearLogHoverHighlights();
+        _hud.MoveLogClicked += (fromSq, toSq) =>
+        {
+            _board3D.ShowLogHoverHighlights(fromSq, toSq);
+            _audio.PlaySelect();
+        };
+    }
+
+    private bool IsAiTurn() => _board.Turn == PieceColor.White ? _whiteIsAi : _blackIsAi;
+    private bool IsHumanTurn() => !IsAiTurn();
+    private bool IsSinglePlayerVsAi() => _whiteIsAi != _blackIsAi;
+    private bool PlayerControlsBlackOnly() => !_blackIsAi && _whiteIsAi;
+    private bool IsAnimating => _activeAnim != null;
+
+    private void AnnounceAssignedSide()
+    {
+        if (!_whiteIsAi && !_blackIsAi)
+            _hud.ShowToast("Modo 2 Jogadores: Você controla Mármore e Obsidiana");
+        else if (_whiteIsAi && _blackIsAi)
+            _hud.ShowToast("Duelo de IAs: Mármore (IA) vs Obsidiana (IA)");
+        else if (!_whiteIsAi)
+            _hud.ShowToast("Você comanda Mármore (Brancas) vs Obsidiana (IA)");
+        else
+            _hud.ShowToast("Você comanda Obsidiana (Pretas) vs Mármore (IA)");
+    }
+
+    private void ToggleSideController(PieceColor color)
+    {
+        if (color == PieceColor.White) _whiteIsAi = !_whiteIsAi;
+        else _blackIsAi = !_blackIsAi;
+
+        CancelAi();
+        ClearSelection();
+
+        if (IsSinglePlayerVsAi())
+        {
+            string name = _cameraCtrl.OrientToPlayer(_cameraCtrl.PresetIndex, PlayerControlsBlackOnly());
+            _hud.SetCameraLabel(name);
+        }
+
+        AnnounceAssignedSide();
+        UpdateHudStatus();
+        _audio.PlaySelect();
+
+        if (!_board.IsGameOver() && !IsAnimating && IsAiTurn())
+        {
+            ScheduleAiMove(0.35);
+        }
+    }
+
+    private void OnDifficultyChanged(AiDifficulty level)
+    {
+        if (!_whiteIsAi && !_blackIsAi) return;
+        if (_aiDifficulty == level) return;
+        _aiDifficulty = level;
+        string depthLabel = level == AiDifficulty.Easy ? "1" : (level == AiDifficulty.Medium ? "3+Q" : "4+Q");
+        _lastTelemetry = new AiTelemetry(depthLabel, 0, 0);
+        UpdateHudStatus();
+        _audio.PlaySelect();
+    }
+
+    private void UndoMove()
+    {
+        if (IsAnimating || _moveLog.Count == 0) return;
+
+        bool wasAiThinking = _aiThinking;
+        CancelAi();
+
+        int pliesToUndo = (!wasAiThinking && IsSinglePlayerVsAi() && IsHumanTurn() && _moveLog.Count >= 2) ? 2 : 1;
+        int undoneCount = 0;
+
+        for (int i = 0; i < pliesToUndo; i++)
+        {
+            if (_moveLog.Count == 0) break;
+            if (!_board.UndoMove()) break;
+            _moveLog.RemoveAt(_moveLog.Count - 1);
+            if (_positionHistory.Count > 1) _positionHistory.RemoveAt(_positionHistory.Count - 1);
+            undoneCount++;
+        }
+        if (undoneCount == 0) return;
+
+        _capturedWhiteCount = 0;
+        _capturedBlackCount = 0;
+        _lastWhiteMove = null;
+        _lastBlackMove = null;
+        for (int i = 0; i < _moveLog.Count; i++)
+        {
+            MoveLogEntry e = _moveLog[i];
+            if (e.IsCapture)
+            {
+                if (e.Color == PieceColor.White) _capturedWhiteCount++;
+                else _capturedBlackCount++;
+            }
+            if (e.Color == PieceColor.White) _lastWhiteMove = e;
+            else _lastBlackMove = e;
+        }
+
+        ClearSelection();
+        _board3D.ClearLogHoverHighlights();
+        _shatterSystem.ClearAll();
+        SyncPiecesWithBoard();
+        _hud.RenderMoveLog(_moveLog, ChessEvaluators.DetectGamePhase(_board, _moveLog.Count));
+
+        if (_whiteIsAi && _blackIsAi)
+        {
+            if (_board.Turn == PieceColor.White) _whiteIsAi = false;
+            else _blackIsAi = false;
+            string sideName = _board.Turn == PieceColor.White ? "Mármore (Brancas)" : "Obsidiana (Pretas)";
+            _hud.ShowToast($"Lance desfeito • Você assumiu {sideName}");
+        }
+        else
+        {
+            _hud.ShowToast(undoneCount == 2 ? "Última rodada desfeita (2 lances)" : "Último lance desfeito");
+        }
+
+        UpdateHudStatus();
+        _audio.PlaySelect();
+
+        if (!_board.IsGameOver() && IsAiTurn())
+        {
+            ScheduleAiMove(0.48);
+        }
+    }
+
+    private void ResetGame()
+    {
+        CancelAi();
+        _activeAnim = null;
+        ClearSelection();
+        _board3D.ClearLogHoverHighlights();
+        _shatterSystem.ClearAll();
+
+        _capturedWhiteCount = 0;
+        _capturedBlackCount = 0;
+        string depthLabel = _aiDifficulty == AiDifficulty.Easy ? "1" : (_aiDifficulty == AiDifficulty.Medium ? "3+Q" : "4+Q");
+        _lastTelemetry = new AiTelemetry(depthLabel, 0, 0);
+
+        _moveLog.Clear();
+        _positionHistory.Clear();
+        _lastWhiteMove = null;
+        _lastBlackMove = null;
+
+        _board.Reset();
+        _positionHistory.Add(_board.GetPositionKey());
+
+        SyncPiecesWithBoard();
+        _hud.RenderMoveLog(_moveLog, ChessEvaluators.DetectGamePhase(_board, 0));
+        string camName = _cameraCtrl.OrientToPlayer(0, PlayerControlsBlackOnly());
+        _hud.SetCameraLabel(camName);
+        AnnounceAssignedSide();
+        UpdateHudStatus();
+
+        if (IsAiTurn())
+        {
+            ScheduleAiMove(0.70);
+        }
+    }
+
+    private void SyncPiecesWithBoard()
+    {
+        foreach (Piece3D node in _pieceNodes.Values) node.QueueFree();
+        _pieceNodes.Clear();
+
+        for (int sq = 0; sq < 64; sq++)
+        {
+            Piece p = _board.GetPiece(sq);
+            if (p.IsEmpty) continue;
+            string sqName = SquareUtil.IndexToAlgebraic(sq);
+            Piece3D node = _pieceFactory.CreatePiece(p.Type, p.Color, sqName);
+            Vector3 worldPos = ChessBoard3D.SquareToWorld(sqName);
+            node.Position = worldPos;
+            node.BasePosition = worldPos;
+            _piecesRoot.AddChild(node);
+            _pieceNodes[sqName] = node;
+        }
+    }
+
+    private void ClearSelection()
+    {
+        _selectedSquare = null;
+        _validMoves.Clear();
+        _board3D.ClearMoveHighlights();
+        _board3D.ClearDragHoverRing();
+    }
+
+    private void CancelAi()
+    {
+        _gameSessionId++;
+        _aiThinking = false;
+        _aiCts?.Cancel();
+        _aiCts?.Dispose();
+        _aiCts = null;
+    }
+
+    private void ScheduleAiMove(double delaySec)
+    {
+        int session = _gameSessionId;
+        var timer = GetTree().CreateTimer(delaySec);
+        timer.Timeout += () =>
+        {
+            if (_gameSessionId == session) StartAiMove();
+        };
+    }
+
+    private async void StartAiMove()
+    {
+        if (_board.IsGameOver() || IsAnimating || _aiThinking || !IsAiTurn()) return;
+
+        _aiThinking = true;
+        UpdateHudStatus();
+
+        int session = _gameSessionId;
+        _aiCts?.Cancel();
+        _aiCts?.Dispose();
+        _aiCts = new CancellationTokenSource();
+        CancellationToken ct = _aiCts.Token;
+
+        string fen = _board.ToFen();
+        AiDifficulty diff = _aiDifficulty;
+        int moveCount = _moveLog.Count;
+        var historySnapshot = new List<string>(_positionHistory);
+        MoveLogEntry? lastW = _lastWhiteMove;
+        MoveLogEntry? lastB = _lastBlackMove;
+
+        try
+        {
+            AiSearchResult result = await _ai.FindBestMoveAsync(fen, diff, moveCount, historySnapshot, lastW, lastB, ct);
+            if (session != _gameSessionId || _board.IsGameOver() || !IsInsideTree())
+            {
+                _aiThinking = false;
+                return;
+            }
+
+            _lastTelemetry = result.Telemetry;
+            _aiThinking = false;
+
+            if (result.BestMove.HasValue)
+            {
+                ChessMove move = result.BestMove.Value;
+                if (move.IsPromotion && move.Promotion == PieceType.None) move.Promotion = PieceType.Queen;
+                ExecuteMove(move, customStartPos: null);
+            }
+            else
+            {
+                UpdateHudStatus();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            _aiThinking = false;
+        }
+    }
+
+    private void ExecuteMove(ChessMove move, Vector3? customStartPos)
+    {
+        if (IsAnimating) return;
+
+        ClearSelection();
+        string fromSq = move.FromSquare;
+        string toSq = move.ToSquare;
+
+        if (!_pieceNodes.TryGetValue(fromSq, out Piece3D? attacker)) return;
+
+        string defenderSq = move.IsEnPassant ? $"{toSq[0]}{fromSq[1]}" : toSq;
+        Piece3D? defender = move.IsCapture && _pieceNodes.TryGetValue(defenderSq, out Piece3D? def) ? def : null;
+
+        ChessMove executed = _board.MakeMove(move, computeSan: true);
+        _positionHistory.Add(_board.GetPositionKey());
+        RecordMoveInLog(executed);
+
+        Vector3 startPos = customStartPos ?? ChessBoard3D.SquareToWorld(fromSq);
+        Vector3 endPos = ChessBoard3D.SquareToWorld(toSq);
+
+        if (executed.IsCapture && defender != null)
+        {
+            if (defender.PieceColor == PieceColor.Black) _capturedWhiteCount++;
+            else _capturedBlackCount++;
+
+            Vector3 diff = endPos - startPos;
+            float dist = diff.Length();
+            Vector3 dir = dist > 0.001f ? diff / dist : Vector3.Forward;
+            Vector3 strikePoint = startPos + dir * MathF.Max(0f, dist - 0.55f);
+
+            _audio.PlayMove();
+            _activeAnim = new ActiveAnimation
+            {
+                Kind = AnimKind.AttackShatter,
+                Attacker = attacker,
+                Defender = defender,
+                StartPos = startPos,
+                EndPos = endPos,
+                StrikePoint = strikePoint,
+                Move = executed,
+                Duration = 0.88f
+            };
+        }
+        else
+        {
+            Piece3D? rook = null;
+            Vector3 rookStart = Vector3.Zero, rookEnd = Vector3.Zero;
+            if (executed.IsCastle)
+            {
+                char rank = executed.Color == PieceColor.White ? '1' : '8';
+                string rookFrom = executed.IsCastleKing ? $"h{rank}" : $"a{rank}";
+                string rookTo = executed.IsCastleKing ? $"f{rank}" : $"d{rank}";
+                if (_pieceNodes.TryGetValue(rookFrom, out rook))
+                {
+                    rookStart = ChessBoard3D.SquareToWorld(rookFrom);
+                    rookEnd = ChessBoard3D.SquareToWorld(rookTo);
+                    _pieceNodes.Remove(rookFrom);
+                    _pieceNodes[rookTo] = rook;
+                    rook.Square = rookTo;
+                }
+            }
+
+            _audio.PlayMove();
+            _activeAnim = new ActiveAnimation
+            {
+                Kind = AnimKind.Glide,
+                Attacker = attacker,
+                CastlingRook = rook,
+                StartPos = startPos,
+                EndPos = endPos,
+                RookStart = rookStart,
+                RookEnd = rookEnd,
+                Move = executed,
+                Duration = 0.58f
+            };
+        }
+
+        UpdateHudStatus();
+    }
+
+    private void RecordMoveInLog(ChessMove executed)
+    {
+        int ply = _moveLog.Count + 1;
+        int turnNum = ((ply - 1) / 2) + 1;
+        (string sanPt, string icon) = SquareUtil.FormatPortugueseSan(executed.San, executed.Piece);
+
+        var entry = new MoveLogEntry
+        {
+            Ply = ply,
+            TurnNumber = turnNum,
+            Color = executed.Color,
+            Piece = executed.Piece,
+            From = executed.FromSquare,
+            To = executed.ToSquare,
+            San = executed.San,
+            SanPt = sanPt,
+            Icon = icon,
+            Captured = executed.Captured,
+            IsCapture = executed.IsCapture,
+            IsCastle = executed.IsCastle,
+            IsCheck = _board.IsInCheck(),
+            IsCheckmate = _board.IsCheckmate()
+        };
+
+        _moveLog.Add(entry);
+        if (entry.Color == PieceColor.White) _lastWhiteMove = entry;
+        else _lastBlackMove = entry;
+
+        _hud.RenderMoveLog(_moveLog, ChessEvaluators.DetectGamePhase(_board, _moveLog.Count));
+    }
+
+    private void FinalizeMove(Piece3D mesh, ChessMove move)
+    {
+        string fromSq = move.FromSquare;
+        string toSq = move.ToSquare;
+        _pieceNodes.Remove(fromSq);
+
+        if (move.IsPromotion)
+        {
+            mesh.QueueFree();
+            mesh = _pieceFactory.CreatePiece(move.Promotion == PieceType.None ? PieceType.Queen : move.Promotion, move.Color, toSq);
+            _piecesRoot.AddChild(mesh);
+        }
+
+        Vector3 endPos = ChessBoard3D.SquareToWorld(toSq);
+        mesh.Position = endPos;
+        mesh.Rotation = Vector3.Zero;
+        mesh.BasePosition = endPos;
+        mesh.Square = toSq;
+        _pieceNodes[toSq] = mesh;
+
+        _activeAnim = null;
+        UpdateHudStatus();
+
+        if (_board.IsGameOver())
+        {
+            _audio.PlayVictory();
+            return;
+        }
+
+        if (IsAiTurn())
+        {
+            ScheduleAiMove(0.42);
+        }
+    }
+
+    private void UpdateHudStatus()
+    {
+        _hud.UpdateStatus(
+            _board,
+            _whiteIsAi,
+            _blackIsAi,
+            _aiDifficulty,
+            _lastTelemetry,
+            _capturedWhiteCount,
+            _capturedBlackCount,
+            canUndo: _moveLog.Count > 0 && !IsAnimating,
+            isAiTurn: IsAiTurn()
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // INPUT: 3D RAYCASTING, DRAG-AND-DROP, CLICK-TO-MOVE, ORBIT & CTRL+Z
+    // -------------------------------------------------------------------------
+    public override void _UnhandledInput(InputEvent @event)
+    {
+        if (@event is InputEventKey keyEvent && keyEvent.Pressed && !keyEvent.Echo)
+        {
+            if (keyEvent.Keycode == Key.Escape)
+            {
+                _hud.TogglePauseMenu();
+                _audio.PlaySelect();
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+            if (_hud.IsPauseMenuOpen) return;
+            if (keyEvent.Keycode == Key.Z && (keyEvent.CtrlPressed || keyEvent.MetaPressed))
+            {
+                UndoMove();
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+        }
+
+        if (_hud.IsPauseMenuOpen) return;
+
+        if (@event is InputEventMouseButton mb)
+        {
+            if (mb.ButtonIndex == MouseButton.WheelUp && mb.Pressed)
+            {
+                if (GetViewport().GuiGetHoveredControl() == null) _cameraCtrl.Zoom(-1f);
+                return;
+            }
+            if (mb.ButtonIndex == MouseButton.WheelDown && mb.Pressed)
+            {
+                if (GetViewport().GuiGetHoveredControl() == null) _cameraCtrl.Zoom(1f);
+                return;
+            }
+
+            if (mb.ButtonIndex == MouseButton.Left)
+            {
+                if (mb.Pressed)
+                {
+                    if (GetViewport().GuiGetHoveredControl() != null) return;
+                    OnPointerDown(mb.Position);
+                }
+                else
+                {
+                    OnPointerUp(mb.Position);
+                }
+            }
+        }
+        else if (@event is InputEventMouseMotion mm)
+        {
+            OnPointerMove(mm.Position);
+        }
+    }
+
+    private void OnPointerDown(Vector2 screenPos)
+    {
+        _dragDistance = 0f;
+        _prevPointer = screenPos;
+
+        bool canControl = !IsAnimating && !_board.IsGameOver() && IsHumanTurn();
+        if (canControl)
+        {
+            string? hitSq = GetSquareUnderPointer(screenPos);
+            if (hitSq != null)
+            {
+                Piece p = _board.GetPiece(hitSq);
+                if (!p.IsEmpty && p.Color == _board.Turn && _pieceNodes.TryGetValue(hitSq, out Piece3D? pieceNode))
+                {
+                    _isDraggingPiece = true;
+                    _draggedPiece = pieceNode;
+                    _draggedFromSquare = hitSq;
+                    _selectedSquare = hitSq;
+                    _validMoves = _board.GenerateLegalMovesForSquare(hitSq, false);
+                    _board3D.ShowMoveHighlights(hitSq, _validMoves);
+                    _board3D.UpdateDragHoverRing(hitSq, _draggedFromSquare, _validMoves);
+                    _dragHoverSquare = hitSq;
+                    _audio.PlaySelect();
+                    return;
+                }
+            }
+        }
+
+        _isOrbitDragging = true;
+    }
+
+    private void OnPointerMove(Vector2 screenPos)
+    {
+        if (_isDraggingPiece && _draggedPiece != null)
+        {
+            Vector2 delta = screenPos - _prevPointer;
+            _dragDistance += MathF.Abs(delta.X) + MathF.Abs(delta.Y);
+            _prevPointer = screenPos;
+
+            Vector3? hit = IntersectBoardPlane(screenPos);
+            if (hit.HasValue)
+            {
+                float clampedX = Math.Clamp(hit.Value.X, -4.1f, 4.1f);
+                float clampedZ = Math.Clamp(hit.Value.Z, -4.1f, 4.1f);
+
+                float velX = clampedX - _draggedPiece.Position.X;
+                float velZ = clampedZ - _draggedPiece.Position.Z;
+                _draggedPiece.Rotation = new Vector3(
+                    Math.Clamp(velZ * 1.4f, -0.28f, 0.28f),
+                    0f,
+                    Math.Clamp(-velX * 1.4f, -0.28f, 0.28f)
+                );
+                _draggedPiece.Position = new Vector3(clampedX, 0.52f, clampedZ);
+
+                string? hoveredSq = ChessBoard3D.WorldToSquare(clampedX, clampedZ);
+                _dragHoverSquare = hoveredSq;
+                _board3D.UpdateDragHoverRing(hoveredSq, _draggedFromSquare, _validMoves);
+            }
+            return;
+        }
+
+        if (!_isOrbitDragging) return;
+        Vector2 orbitDelta = screenPos - _prevPointer;
+        _dragDistance += MathF.Abs(orbitDelta.X) + MathF.Abs(orbitDelta.Y);
+        _cameraCtrl.OrbitDrag(orbitDelta);
+        _prevPointer = screenPos;
+    }
+
+    private void OnPointerUp(Vector2 screenPos)
+    {
+        if (_isDraggingPiece && _draggedPiece != null && _draggedFromSquare != null)
+        {
+            Piece3D mesh = _draggedPiece;
+            string fromSq = _draggedFromSquare;
+            string? dropSq = _dragHoverSquare;
+
+            _isDraggingPiece = false;
+            _draggedPiece = null;
+            _draggedFromSquare = null;
+            _board3D.ClearDragHoverRing();
+
+            if (dropSq != null && dropSq != fromSq)
+            {
+                ChessMove? matching = FindMatchingMove(dropSq);
+                if (matching.HasValue)
+                {
+                    var currentPos = new Vector3(mesh.Position.X, 0f, mesh.Position.Z);
+                    mesh.Rotation = Vector3.Zero;
+                    ExecuteMove(matching.Value, currentPos);
+                    return;
+                }
+            }
+
+            Vector3 originPos = ChessBoard3D.SquareToWorld(fromSq);
+            if (dropSq != fromSq && _dragDistance >= 12f)
+            {
+                ClearSelection();
+            }
+
+            _activeAnim = new ActiveAnimation
+            {
+                Kind = AnimKind.SnapBack,
+                Attacker = mesh,
+                StartPos = mesh.Position,
+                EndPos = originPos,
+                Duration = 0.22f
+            };
+            return;
+        }
+
+        if (!_isOrbitDragging) return;
+        _isOrbitDragging = false;
+
+        if (_dragDistance < 9f)
+        {
+            string? sq = GetSquareUnderPointer(screenPos);
+            if (sq != null) OnSquareClicked(sq);
+            else ClearSelection();
+        }
+    }
+
+    private void OnSquareClicked(string square)
+    {
+        if (IsAnimating || _board.IsGameOver() || !IsHumanTurn()) return;
+
+        if (_selectedSquare != null)
+        {
+            ChessMove? matching = FindMatchingMove(square);
+            if (matching.HasValue)
+            {
+                ExecuteMove(matching.Value, customStartPos: null);
+                return;
+            }
+        }
+
+        Piece piece = _board.GetPiece(square);
+        if (!piece.IsEmpty && piece.Color == _board.Turn)
+        {
+            _selectedSquare = square;
+            _validMoves = _board.GenerateLegalMovesForSquare(square, false);
+            _board3D.ShowMoveHighlights(square, _validMoves);
+            _audio.PlaySelect();
+        }
+        else
+        {
+            ClearSelection();
+        }
+    }
+
+    private ChessMove? FindMatchingMove(string targetSquare)
+    {
+        for (int i = 0; i < _validMoves.Count; i++)
+        {
+            ChessMove m = _validMoves[i];
+            if (m.ToSquare == targetSquare)
+            {
+                if (m.IsPromotion && m.Promotion != PieceType.Queen) continue;
+                return m;
+            }
+        }
+        return null;
+    }
+
+    private string? GetSquareUnderPointer(Vector2 screenPos)
+    {
+        Camera3D cam = _cameraCtrl.Camera;
+        Vector3 from = cam.ProjectRayOrigin(screenPos);
+        Vector3 to = from + cam.ProjectRayNormal(screenPos) * 100f;
+        var space = GetWorld3D().DirectSpaceState;
+
+        // 1. Check Pieces first (Layer 2)
+        var pieceQuery = PhysicsRayQueryParameters3D.Create(from, to, ChessBoard3D.PieceCollisionLayer);
+        var pieceHit = space.IntersectRay(pieceQuery);
+        if (pieceHit.Count > 0 && pieceHit["collider"].AsGodotObject() is Node colNode)
+        {
+            if (colNode.GetParent() is Piece3D piece3D && !string.IsNullOrEmpty(piece3D.Square))
+                return piece3D.Square;
+        }
+
+        // 2. Check Board Tiles (Layer 1)
+        var tileQuery = PhysicsRayQueryParameters3D.Create(from, to, ChessBoard3D.TileCollisionLayer);
+        var tileHit = space.IntersectRay(tileQuery);
+        if (tileHit.Count > 0 && tileHit["collider"].AsGodotObject() is Node tileCol && tileCol.HasMeta("square"))
+        {
+            return tileCol.GetMeta("square").AsString();
+        }
+
+        return null;
+    }
+
+    private Vector3? IntersectBoardPlane(Vector2 screenPos)
+    {
+        Camera3D cam = _cameraCtrl.Camera;
+        Vector3 origin = cam.ProjectRayOrigin(screenPos);
+        Vector3 dir = cam.ProjectRayNormal(screenPos);
+        return BoardPlane.IntersectsRay(origin, dir);
+    }
+
+    // -------------------------------------------------------------------------
+    // MAIN LOOP: PROCEDURAL ANIMATIONS + PIECE IDLE
+    // -------------------------------------------------------------------------
+    public override void _Process(double delta)
+    {
+        float dt = MathF.Min((float)delta, 0.1f);
+        _elapsed += dt;
+
+        if (_activeAnim != null)
+        {
+            StepAnimation(_activeAnim, dt);
+            return;
+        }
+
+        foreach (var kvp in _pieceNodes)
+        {
+            bool isSel = kvp.Key == _selectedSquare;
+            bool isDrag = _isDraggingPiece && kvp.Value == _draggedPiece;
+            kvp.Value.UpdateIdle(_elapsed, isSel, isDrag);
+        }
+    }
+
+    private void StepAnimation(ActiveAnimation anim, float dt)
+    {
+        anim.Elapsed += dt;
+        float t = Math.Clamp(anim.Elapsed / anim.Duration, 0f, 1f);
+
+        if (anim.Kind == AnimKind.SnapBack)
+        {
+            float ease = 1f - MathF.Pow(1f - t, 3f);
+            Vector3 pos = anim.StartPos.Lerp(anim.EndPos, ease);
+            pos.Y = (1f - ease) * anim.StartPos.Y;
+            anim.Attacker.Position = pos;
+            anim.Attacker.Rotation *= (1f - ease);
+
+            if (t >= 1f)
+            {
+                anim.Attacker.Position = anim.EndPos;
+                anim.Attacker.Rotation = Vector3.Zero;
+                _activeAnim = null;
+            }
+            return;
+        }
+
+        if (anim.Kind == AnimKind.Glide)
+        {
+            float ease = t < 0.5f ? 4f * t * t * t : 1f - MathF.Pow(-2f * t + 2f, 3f) * 0.5f;
+            Vector3 pos = anim.StartPos.Lerp(anim.EndPos, ease);
+            bool isKnight = anim.Attacker.PieceType == PieceType.Knight;
+
+            if (isKnight)
+            {
+                pos.Y = Mathf.Sin(t * Mathf.Pi) * 1.45f;
+                anim.Attacker.Rotation = new Vector3(Mathf.Sin(t * Mathf.Pi) * 0.28f, 0f, 0f);
+            }
+            else
+            {
+                pos.Y = Mathf.Sin(t * Mathf.Pi) * 0.16f;
+                Vector3 dir = (anim.EndPos - anim.StartPos).Normalized();
+                anim.Attacker.Rotation = new Vector3(
+                    dir.Z * Mathf.Sin(t * Mathf.Pi) * 0.14f,
+                    0f,
+                    -dir.X * Mathf.Sin(t * Mathf.Pi) * 0.14f
+                );
+            }
+            anim.Attacker.Position = pos;
+
+            if (anim.CastlingRook != null)
+            {
+                Vector3 rPos = anim.RookStart.Lerp(anim.RookEnd, ease);
+                rPos.Y = Mathf.Sin(t * Mathf.Pi) * 0.25f;
+                anim.CastlingRook.Position = rPos;
+            }
+
+            if (t >= 1f)
+            {
+                if (anim.CastlingRook != null)
+                {
+                    anim.CastlingRook.Position = anim.RookEnd;
+                    anim.CastlingRook.BasePosition = anim.RookEnd;
+                }
+                FinalizeMove(anim.Attacker, anim.Move);
+            }
+            return;
+        }
+
+        if (anim.Kind == AnimKind.AttackShatter)
+        {
+            Vector3 dir = (anim.EndPos - anim.StartPos).Normalized();
+
+            if (t < 0.55f)
+            {
+                float p = t / 0.55f;
+                float ease = 1f - MathF.Pow(1f - p, 2f);
+                Vector3 pos = anim.StartPos.Lerp(anim.StrikePoint, ease);
+                pos.Y = Mathf.Sin(p * Mathf.Pi * 0.5f) * 0.95f;
+                anim.Attacker.Position = pos;
+                anim.Attacker.Rotation = new Vector3(-dir.Z * p * 0.45f, 0f, dir.X * p * 0.45f);
+            }
+            else if (t < 0.72f)
+            {
+                float p = (t - 0.55f) / 0.17f;
+                Vector3 pos = anim.StrikePoint.Lerp(anim.EndPos, p);
+                pos.Y = (1f - p) * 0.95f;
+                anim.Attacker.Position = pos;
+                anim.Attacker.Rotation = new Vector3(
+                    dir.Z * Mathf.Sin(p * Mathf.Pi) * 0.65f,
+                    0f,
+                    -dir.X * Mathf.Sin(p * Mathf.Pi) * 0.65f
+                );
+
+                if (p >= 0.45f && !anim.Shattered && anim.Defender != null)
+                {
+                    anim.Shattered = true;
+                    _audio.PlayAttackShatter();
+                    _shatterSystem.SpawnExplosion(anim.Defender.Position, anim.Defender.PieceColor, anim.Defender.TopHeight, _materials);
+                    _pieceNodes.Remove(anim.Defender.Square);
+                    anim.Defender.QueueFree();
+                    anim.Defender = null;
+                }
+            }
+            else
+            {
+                float p = (t - 0.72f) / 0.28f;
+                anim.Attacker.Position = new Vector3(anim.EndPos.X, 0f, anim.EndPos.Z);
+                anim.Attacker.Rotation *= (1f - p);
+            }
+
+            if (t >= 1f)
+            {
+                FinalizeMove(anim.Attacker, anim.Move);
+            }
+        }
+    }
+}

@@ -1,0 +1,303 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+
+namespace WizardsChess.Visuals;
+
+public partial class CathedralBuilder : Node3D
+{
+    private readonly List<FloatingCandle> _candles = new();
+    private float _elapsed;
+
+    private sealed class FloatingCandle
+    {
+        public Node3D Node { get; init; } = null!;
+        public float BaseY { get; init; }
+        public float Speed { get; init; }
+        public float Phase { get; init; }
+    }
+
+    public void Build(ChessMaterialLibrary materials)
+    {
+        BuildEnvironmentAndLights();
+
+        // Sanctuary slate floor beneath the raised chessboard dais
+        var floor = new MeshInstance3D
+        {
+            Mesh = new CylinderMesh { TopRadius = 28f, BottomRadius = 28f, Height = 0.5f, RadialSegments = 48 },
+            MaterialOverride = materials.CathedralDarkStoneMat,
+            Position = new Vector3(0f, -0.85f, 0f)
+        };
+        AddChild(floor);
+
+        // Raised stepped stone dais
+        var dais = new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(11.4f, 0.45f, 11.4f) },
+            MaterialOverride = materials.CathedralStoneMat,
+            Position = new Vector3(0f, -0.58f, 0f)
+        };
+        AddChild(dais);
+
+        // Clustered Gothic Columns + Transverse Pointed Vault Arches
+        float[] colZPositions = { -14f, -7f, 0f, 7f, 14f };
+        const float colXOffset = 10.5f;
+
+        foreach (float zPos in colZPositions)
+        {
+            foreach (int side in new[] { -1, 1 })
+            {
+                Node3D col = CreateClusteredColumn(materials.CathedralStoneMat);
+                col.Position = new Vector3(side * colXOffset, -0.6f, zPos);
+                AddChild(col);
+            }
+
+            Node3D arch = CreatePointedArch(colXOffset * 2f, 7.2f, 0.42f, materials.CathedralStoneMat);
+            arch.Position = new Vector3(0f, 10.1f, zPos);
+            AddChild(arch);
+        }
+
+        // Glowing Minimalist Stained-Glass Lancets along side walls
+        var lancetMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.231f, 0.510f, 0.965f, 0.24f),
+            EmissionEnabled = true,
+            Emission = Color.FromHtml("#3b82f6"),
+            EmissionEnergyMultiplier = 1.4f,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
+        };
+        var lancetMesh = new QuadMesh { Size = new Vector2(1.8f, 7.5f) };
+
+        foreach (float zPos in new[] { -10.5f, -3.5f, 3.5f, 10.5f })
+        {
+            foreach (int side in new[] { -1, 1 })
+            {
+                var lancet = new MeshInstance3D
+                {
+                    Mesh = lancetMesh,
+                    MaterialOverride = lancetMat,
+                    Position = new Vector3(side * 12.6f, 5.8f, zPos),
+                    Rotation = new Vector3(0f, side == -1 ? Mathf.Pi * 0.5f : -Mathf.Pi * 0.5f, 0f)
+                };
+                AddChild(lancet);
+            }
+        }
+
+        // Grand North Rose Window behind Black's side
+        var roseGroup = new Node3D { Position = new Vector3(0f, 8.8f, -19.5f) };
+        var roseOuter = new MeshInstance3D
+        {
+            Mesh = new TorusMesh { InnerRadius = 3.96f, OuterRadius = 4.44f, Rings = 36, RingSegments = 12 },
+            MaterialOverride = materials.CathedralStoneMat,
+            Rotation = new Vector3(Mathf.Pi * 0.5f, 0f, 0f)
+        };
+        var roseGlassMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.388f, 0.400f, 0.945f, 0.28f),
+            EmissionEnabled = true,
+            Emission = Color.FromHtml("#6366f1"),
+            EmissionEnergyMultiplier = 1.3f,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
+        };
+        var roseGlass = new MeshInstance3D
+        {
+            Mesh = ProceduralMeshBuilder.CreateDiscMesh(4.05f, 32),
+            MaterialOverride = roseGlassMat,
+            Rotation = new Vector3(Mathf.Pi * 0.5f, 0f, 0f)
+        };
+        roseGroup.AddChild(roseOuter);
+        roseGroup.AddChild(roseGlass);
+
+        var spokeMesh = new BoxMesh { Size = new Vector3(0.14f, 8.1f, 0.16f) };
+        for (int i = 0; i < 6; i++)
+        {
+            var spoke = new MeshInstance3D
+            {
+                Mesh = spokeMesh,
+                MaterialOverride = materials.CathedralStoneMat,
+                Rotation = new Vector3(0f, 0f, i * Mathf.Pi / 6f)
+            };
+            roseGroup.AddChild(spoke);
+        }
+        AddChild(roseGroup);
+
+        // 18 Floating Enchanted Cathedral Candles
+        var candleBodyMat = new StandardMaterial3D
+        {
+            AlbedoColor = Color.FromHtml("#fef3c7"),
+            Roughness = 0.65f
+        };
+        var flameMat = new StandardMaterial3D
+        {
+            AlbedoColor = Color.FromHtml("#fde047"),
+            EmissionEnabled = true,
+            Emission = Color.FromHtml("#fde047"),
+            EmissionEnergyMultiplier = 2.2f,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
+        };
+
+        var waxMesh = new CylinderMesh { TopRadius = 0.08f, BottomRadius = 0.09f, Height = 0.65f, RadialSegments = 10 };
+        var flameMesh = new CylinderMesh { TopRadius = 0.001f, BottomRadius = 0.06f, Height = 0.18f, RadialSegments = 8 };
+        var rng = new Random(777);
+
+        for (int i = 0; i < 18; i++)
+        {
+            float angle = (float)i / 18f * Mathf.Tau;
+            float radius = 7.2f + (i % 3) * 2.2f;
+            float baseY = 4.6f + (i % 4) * 1.15f;
+
+            var candleGroup = new Node3D
+            {
+                Position = new Vector3(Mathf.Cos(angle) * radius, baseY, Mathf.Sin(angle) * radius)
+            };
+            candleGroup.AddChild(new MeshInstance3D { Mesh = waxMesh, MaterialOverride = candleBodyMat });
+            candleGroup.AddChild(new MeshInstance3D { Mesh = flameMesh, MaterialOverride = flameMat, Position = new Vector3(0f, 0.44f, 0f) });
+            AddChild(candleGroup);
+
+            _candles.Add(new FloatingCandle
+            {
+                Node = candleGroup,
+                BaseY = baseY,
+                Speed = 1.1f + (float)rng.NextDouble() * 0.8f,
+                Phase = (float)(rng.NextDouble() * Mathf.Tau)
+            });
+        }
+    }
+
+    private void BuildEnvironmentAndLights()
+    {
+        var env = new Godot.Environment
+        {
+            BackgroundMode = Godot.Environment.BGMode.Color,
+            BackgroundColor = Color.FromHtml("#0b0c12"),
+            AmbientLightSource = Godot.Environment.AmbientSource.Color,
+            AmbientLightColor = Color.FromHtml("#6b7aa1"),
+            AmbientLightEnergy = 0.55f,
+            TonemapMode = Godot.Environment.ToneMapper.Aces,
+            TonemapExposure = 1.15f,
+            FogEnabled = true,
+            FogMode = Godot.Environment.FogModeEnum.Exponential,
+            FogLightColor = Color.FromHtml("#0b0c12"),
+            FogDensity = 0.022f,
+            GlowEnabled = true,
+            GlowIntensity = 0.35f,
+            GlowBloom = 0.12f
+        };
+        AddChild(new WorldEnvironment { Environment = env });
+
+        // Primary overhead key light
+        var mainLight = new DirectionalLight3D
+        {
+            LightColor = Color.FromHtml("#fff4e0"),
+            LightEnergy = 1.35f,
+            ShadowEnabled = true,
+            ShadowBias = 0.04f,
+            DirectionalShadowMaxDistance = 42f
+        };
+        mainLight.Position = new Vector3(6f, 18f, 8f);
+        mainLight.LookAtFromPosition(new Vector3(6f, 18f, 8f), Vector3.Zero, Vector3.Up);
+        AddChild(mainLight);
+
+        // Cool stained-glass rim light from North Rose Window
+        var rimLight = new DirectionalLight3D
+        {
+            LightColor = Color.FromHtml("#93c5fd"),
+            LightEnergy = 0.55f,
+            ShadowEnabled = false
+        };
+        rimLight.LookAtFromPosition(new Vector3(-8f, 12f, -14f), Vector3.Zero, Vector3.Up);
+        AddChild(rimLight);
+
+        // Warm sanctuary point light hovering gently above the chessboard
+        var boardGlow = new OmniLight3D
+        {
+            LightColor = Color.FromHtml("#fde68a"),
+            LightEnergy = 1.1f,
+            OmniRange = 22f,
+            OmniAttenuation = 1.5f,
+            Position = new Vector3(0f, 7.5f, 0f)
+        };
+        AddChild(boardGlow);
+    }
+
+    private static Node3D CreateClusteredColumn(StandardMaterial3D stoneMat)
+    {
+        var group = new Node3D();
+
+        group.AddChild(new MeshInstance3D
+        {
+            Mesh = new CylinderMesh { TopRadius = 0.95f, BottomRadius = 1.15f, Height = 0.8f, RadialSegments = 8 },
+            MaterialOverride = stoneMat,
+            Position = new Vector3(0f, 0.4f, 0f)
+        });
+
+        group.AddChild(new MeshInstance3D
+        {
+            Mesh = new CylinderMesh { TopRadius = 0.6f, BottomRadius = 0.65f, Height = 10.2f, RadialSegments = 12 },
+            MaterialOverride = stoneMat,
+            Position = new Vector3(0f, 5.5f, 0f)
+        });
+
+        var shaftMesh = new CylinderMesh { TopRadius = 0.22f, BottomRadius = 0.24f, Height = 10.2f, RadialSegments = 8 };
+        for (int i = 0; i < 4; i++)
+        {
+            float a = i * Mathf.Pi * 0.5f;
+            group.AddChild(new MeshInstance3D
+            {
+                Mesh = shaftMesh,
+                MaterialOverride = stoneMat,
+                Position = new Vector3(Mathf.Cos(a) * 0.58f, 5.5f, Mathf.Sin(a) * 0.58f)
+            });
+        }
+
+        group.AddChild(new MeshInstance3D
+        {
+            Mesh = new CylinderMesh { TopRadius = 1.1f, BottomRadius = 0.75f, Height = 0.7f, RadialSegments = 8 },
+            MaterialOverride = stoneMat,
+            Position = new Vector3(0f, 10.6f, 0f)
+        });
+
+        return group;
+    }
+
+    private static Node3D CreatePointedArch(float span, float height, float thickness, StandardMaterial3D stoneMat)
+    {
+        var group = new Node3D();
+        const int segments = 14;
+        float halfSpan = span * 0.5f;
+        var ribMesh = new BoxMesh { Size = new Vector3(thickness, thickness * 1.4f, thickness) };
+
+        foreach (int side in new[] { -1, 1 })
+        {
+            for (int i = 0; i <= segments; i++)
+            {
+                float t = (float)i / segments;
+                float x = side * halfSpan * (1f - t);
+                float y = Mathf.Sin(t * Mathf.Pi * 0.5f) * height;
+                group.AddChild(new MeshInstance3D
+                {
+                    Mesh = ribMesh,
+                    MaterialOverride = stoneMat,
+                    Position = new Vector3(x, y, 0f)
+                });
+            }
+        }
+        return group;
+    }
+
+    public override void _Process(double delta)
+    {
+        _elapsed += (float)delta;
+        for (int i = 0; i < _candles.Count; i++)
+        {
+            FloatingCandle c = _candles[i];
+            Vector3 p = c.Node.Position;
+            p.Y = c.BaseY + Mathf.Sin(_elapsed * c.Speed + c.Phase) * 0.28f;
+            c.Node.Position = p;
+        }
+    }
+}
