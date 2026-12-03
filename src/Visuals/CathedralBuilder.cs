@@ -6,6 +6,12 @@ namespace WizardsChess.Visuals;
 
 public partial class CathedralBuilder : Node3D
 {
+    private const string ColumnAssetPath = "res://assets/models/cathedral/gothic_column.glb";
+    private const string ArchAssetPath = "res://assets/models/cathedral/gothic_arch.glb";
+    private const string RoseWindowAssetPath = "res://assets/models/cathedral/gothic_rose_window.glb";
+    private const string DaisAssetPath = "res://assets/models/cathedral/gothic_dais.glb";
+    private const string CandleAssetPath = "res://assets/models/cathedral/enchanted_candle.glb";
+
     private readonly List<FloatingCandle> _candles = new();
     private float _elapsed;
 
@@ -30,14 +36,23 @@ public partial class CathedralBuilder : Node3D
         };
         AddChild(floor);
 
-        // Raised stepped stone dais
-        var dais = new MeshInstance3D
+        // Raised stepped stone dais under the chessboard (Tripo .glb with procedural fallback)
+        Node3D? tripoDais = ModelLoader.LoadFitWidth(DaisAssetPath, 11.8f, PivotAnchor.TopCenter);
+        if (tripoDais != null)
         {
-            Mesh = new BoxMesh { Size = new Vector3(11.4f, 0.45f, 11.4f) },
-            MaterialOverride = materials.CathedralStoneMat,
-            Position = new Vector3(0f, -0.58f, 0f)
-        };
-        AddChild(dais);
+            tripoDais.Name = "GothicDais";
+            tripoDais.Position = new Vector3(0f, -0.47f, 0f);
+            AddChild(tripoDais);
+        }
+        else
+        {
+            AddChild(new MeshInstance3D
+            {
+                Mesh = new BoxMesh { Size = new Vector3(11.4f, 0.45f, 11.4f) },
+                MaterialOverride = materials.CathedralStoneMat,
+                Position = new Vector3(0f, -0.58f, 0f)
+            });
+        }
 
         // Clustered Gothic Columns + Transverse Pointed Vault Arches
         float[] colZPositions = { -14f, -7f, 0f, 7f, 14f };
@@ -47,12 +62,14 @@ public partial class CathedralBuilder : Node3D
         {
             foreach (int side in new[] { -1, 1 })
             {
-                Node3D col = CreateClusteredColumn(materials.CathedralStoneMat);
+                Node3D col = ModelLoader.LoadFitHeight(ColumnAssetPath, 11.2f, PivotAnchor.BottomCenter)
+                    ?? CreateClusteredColumn(materials.CathedralStoneMat);
                 col.Position = new Vector3(side * colXOffset, -0.6f, zPos);
                 AddChild(col);
             }
 
-            Node3D arch = CreatePointedArch(colXOffset * 2f, 7.2f, 0.42f, materials.CathedralStoneMat);
+            Node3D arch = ModelLoader.LoadFitWidth(ArchAssetPath, colXOffset * 2f + 0.4f, PivotAnchor.BottomCenter)
+                ?? CreatePointedArch(colXOffset * 2f, 7.2f, 0.42f, materials.CathedralStoneMat);
             arch.Position = new Vector3(0f, 10.1f, zPos);
             AddChild(arch);
         }
@@ -85,7 +102,77 @@ public partial class CathedralBuilder : Node3D
             }
         }
 
-        // Grand North Rose Window behind Black's side
+        // Grand North Rose Window behind Black's side (Tripo .glb with procedural fallback)
+        Node3D? tripoRose = ModelLoader.LoadFitHeight(RoseWindowAssetPath, 8.8f, PivotAnchor.Center);
+        if (tripoRose != null)
+        {
+            tripoRose.Name = "NorthRoseWindow";
+            tripoRose.Position = new Vector3(0f, 8.8f, -19.5f);
+            AddChild(tripoRose);
+
+            var roseGlow = new OmniLight3D
+            {
+                LightColor = Color.FromHtml("#818cf8"),
+                LightEnergy = 1.8f,
+                OmniRange = 16f,
+                Position = new Vector3(0f, 8.8f, -17.8f)
+            };
+            AddChild(roseGlow);
+        }
+        else
+        {
+            BuildProceduralRoseWindow(materials);
+        }
+
+        // 18 Floating Enchanted Cathedral Candles (Tripo .glb with procedural fallback)
+        var candleBodyMat = new StandardMaterial3D
+        {
+            AlbedoColor = Color.FromHtml("#fef3c7"),
+            Roughness = 0.65f
+        };
+        var flameMat = new StandardMaterial3D
+        {
+            AlbedoColor = Color.FromHtml("#fde047"),
+            EmissionEnabled = true,
+            Emission = Color.FromHtml("#fde047"),
+            EmissionEnergyMultiplier = 2.2f,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
+        };
+
+        var waxMesh = new CylinderMesh { TopRadius = 0.08f, BottomRadius = 0.09f, Height = 0.65f, RadialSegments = 10 };
+        var flameMesh = new CylinderMesh { TopRadius = 0.001f, BottomRadius = 0.06f, Height = 0.18f, RadialSegments = 8 };
+        var rng = new Random(777);
+
+        for (int i = 0; i < 18; i++)
+        {
+            float angle = (float)i / 18f * Mathf.Tau;
+            float radius = 7.2f + (i % 3) * 2.2f;
+            float baseY = 4.6f + (i % 4) * 1.15f;
+
+            Node3D? candleGroup = ModelLoader.LoadFitHeight(CandleAssetPath, 1.05f, PivotAnchor.Center);
+            if (candleGroup == null)
+            {
+                candleGroup = new Node3D();
+                candleGroup.AddChild(new MeshInstance3D { Mesh = waxMesh, MaterialOverride = candleBodyMat });
+                candleGroup.AddChild(new MeshInstance3D { Mesh = flameMesh, MaterialOverride = flameMat, Position = new Vector3(0f, 0.44f, 0f) });
+            }
+
+            candleGroup.Position = new Vector3(Mathf.Cos(angle) * radius, baseY, Mathf.Sin(angle) * radius);
+            candleGroup.Rotation = new Vector3(0f, -angle, 0f);
+            AddChild(candleGroup);
+
+            _candles.Add(new FloatingCandle
+            {
+                Node = candleGroup,
+                BaseY = baseY,
+                Speed = 1.1f + (float)rng.NextDouble() * 0.8f,
+                Phase = (float)(rng.NextDouble() * Mathf.Tau)
+            });
+        }
+    }
+
+    private void BuildProceduralRoseWindow(ChessMaterialLibrary materials)
+    {
         var roseGroup = new Node3D { Position = new Vector3(0f, 8.8f, -19.5f) };
         var roseOuter = new MeshInstance3D
         {
@@ -124,48 +211,6 @@ public partial class CathedralBuilder : Node3D
             roseGroup.AddChild(spoke);
         }
         AddChild(roseGroup);
-
-        // 18 Floating Enchanted Cathedral Candles
-        var candleBodyMat = new StandardMaterial3D
-        {
-            AlbedoColor = Color.FromHtml("#fef3c7"),
-            Roughness = 0.65f
-        };
-        var flameMat = new StandardMaterial3D
-        {
-            AlbedoColor = Color.FromHtml("#fde047"),
-            EmissionEnabled = true,
-            Emission = Color.FromHtml("#fde047"),
-            EmissionEnergyMultiplier = 2.2f,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
-        };
-
-        var waxMesh = new CylinderMesh { TopRadius = 0.08f, BottomRadius = 0.09f, Height = 0.65f, RadialSegments = 10 };
-        var flameMesh = new CylinderMesh { TopRadius = 0.001f, BottomRadius = 0.06f, Height = 0.18f, RadialSegments = 8 };
-        var rng = new Random(777);
-
-        for (int i = 0; i < 18; i++)
-        {
-            float angle = (float)i / 18f * Mathf.Tau;
-            float radius = 7.2f + (i % 3) * 2.2f;
-            float baseY = 4.6f + (i % 4) * 1.15f;
-
-            var candleGroup = new Node3D
-            {
-                Position = new Vector3(Mathf.Cos(angle) * radius, baseY, Mathf.Sin(angle) * radius)
-            };
-            candleGroup.AddChild(new MeshInstance3D { Mesh = waxMesh, MaterialOverride = candleBodyMat });
-            candleGroup.AddChild(new MeshInstance3D { Mesh = flameMesh, MaterialOverride = flameMat, Position = new Vector3(0f, 0.44f, 0f) });
-            AddChild(candleGroup);
-
-            _candles.Add(new FloatingCandle
-            {
-                Node = candleGroup,
-                BaseY = baseY,
-                Speed = 1.1f + (float)rng.NextDouble() * 0.8f,
-                Phase = (float)(rng.NextDouble() * Mathf.Tau)
-            });
-        }
     }
 
     private void BuildEnvironmentAndLights()
