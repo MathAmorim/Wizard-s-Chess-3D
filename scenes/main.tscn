@@ -1,6 +1,9 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://src/Controllers/GameController.cs" id="1_game"]
+[ext_resource type="PackedScene" path="res://scenes/cathedral.tscn" id="2_cathedral"]
 
 [node name="Main" type="Node3D"]
 script = ExtResource("1_game")
+
+[node name="Cathedral" parent="." instance=ExtResource("2_cathedral")]

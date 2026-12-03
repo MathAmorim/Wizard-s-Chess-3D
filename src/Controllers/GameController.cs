@@ -86,6 +86,18 @@ public partial class GameController : Node3D
 
     public override void _Ready()
     {
+        // Optional headless baker flag: --bake-cathedral
+        foreach (string arg in OS.GetCmdlineUserArgs())
+        {
+            if (arg == "--bake-cathedral")
+            {
+                SetProcess(false);
+                CathedralBuilder.BakeCathedralScene();
+                GetTree().Quit();
+                return;
+            }
+        }
+
         // Load persisted user settings
         _settings = SettingsManager.Load();
         _aiDifficulty = _settings.Difficulty;
@@ -100,9 +112,23 @@ public partial class GameController : Node3D
         _materials = new ChessMaterialLibrary();
         _pieceFactory = new PieceFactory(_materials);
 
-        _cathedral = new CathedralBuilder { Name = "Cathedral" };
-        AddChild(_cathedral);
-        _cathedral.Build(_materials);
+        // Use the editable Cathedral scene node if already instanced in main.tscn, else load cathedral.tscn
+        _cathedral = GetNodeOrNull<CathedralBuilder>("Cathedral")!;
+        if (_cathedral == null)
+        {
+            PackedScene? cathedralPacked = ResourceLoader.Load<PackedScene>(CathedralBuilder.CathedralScenePath);
+            if (cathedralPacked?.Instantiate() is CathedralBuilder instanced)
+            {
+                _cathedral = instanced;
+                _cathedral.Name = "Cathedral";
+                AddChild(_cathedral);
+            }
+            else
+            {
+                _cathedral = new CathedralBuilder { Name = "Cathedral" };
+                AddChild(_cathedral);
+            }
+        }
 
         _board3D = new ChessBoard3D { Name = "ChessBoard3D" };
         AddChild(_board3D);
@@ -156,7 +182,7 @@ public partial class GameController : Node3D
             _hud.SetCameraLabel(name);
             if (_cameraCtrl.IsFreeCam)
             {
-                _hud.ShowToast("Câmera Livre: Setas = Mover • Espaço = Subir • Shift = Descer • Mouse = Olhar");
+                _hud.ShowToast("Câmera Livre: WASD / Setas = Mover • Espaço = Subir • Shift = Descer • Mouse = Olhar");
             }
             _audio.PlaySelect();
         };

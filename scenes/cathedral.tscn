@@ -1,0 +1,621 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://src/Visuals/CathedralBuilder.cs" id="1_13gs8"]
+[ext_resource type="PackedScene" path="res://assets/models/cathedral/gothic_dais.glb" id="2_03ppt"]
+[ext_resource type="PackedScene" path="res://assets/models/cathedral/gothic_rose_window.glb" id="3_q8hd5"]
+[ext_resource type="PackedScene" path="res://assets/models/cathedral/gothic_column.glb" id="4_t11wc"]
+[ext_resource type="PackedScene" path="res://assets/models/cathedral/gothic_arch.glb" id="5_x1so2"]
+[ext_resource type="PackedScene" path="res://assets/models/cathedral/enchanted_candle.glb" id="6_6cdcw"]
+
+[sub_resource type="Environment" id="Environment_gmdar"]
+background_mode = 1
+background_color = Color(0.043137256, 0.047058824, 0.07058824, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.41960785, 0.47843137, 0.6313726, 1)
+ambient_light_energy = 0.55
+tonemap_mode = 3
+tonemap_exposure = 1.15
+glow_enabled = true
+glow_intensity = 0.35
+glow_bloom = 0.12
+fog_enabled = true
+fog_light_color = Color(0.043137256, 0.047058824, 0.07058824, 1)
+fog_density = 0.022
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_exr14"]
+transparency = 1
+shading_mode = 0
+albedo_color = Color(0.98, 0.8, 0.08, 0.22)
+
+[sub_resource type="BoxMesh" id="BoxMesh_y2yx5"]
+size = Vector3(9.4, 0.42, 9.4)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_4i76d"]
+albedo_color = Color(0.07450981, 0.078431375, 0.10980392, 1)
+metallic = 0.15
+roughness = 0.72
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_2swoh"]
+top_radius = 28.0
+bottom_radius = 28.0
+height = 0.5
+radial_segments = 48
+
+[sub_resource type="BoxMesh" id="BoxMesh_rjqms"]
+size = Vector3(0.6, 15, 40)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ffjak"]
+albedo_color = Color(0.11764706, 0.1254902, 0.17254902, 1)
+metallic = 0.08
+roughness = 0.85
+
+[sub_resource type="BoxMesh" id="BoxMesh_i0bos"]
+size = Vector3(1, 1.4, 40)
+
+[sub_resource type="BoxMesh" id="BoxMesh_jugub"]
+size = Vector3(1.1, 0.55, 40)
+
+[sub_resource type="BoxMesh" id="BoxMesh_8lhfd"]
+size = Vector3(26.8, 16.5, 0.7)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_sfaj7"]
+transparency = 1
+cull_mode = 2
+shading_mode = 0
+albedo_color = Color(0.231, 0.51, 0.965, 0.34)
+
+[sub_resource type="QuadMesh" id="QuadMesh_2hhbf"]
+size = Vector2(2.1, 7.2)
+
+[sub_resource type="BoxMesh" id="BoxMesh_d1da5"]
+size = Vector3(0.45, 7.7, 0.32)
+
+[sub_resource type="BoxMesh" id="BoxMesh_f5l5q"]
+size = Vector3(0.65, 0.34, 2.85)
+
+[sub_resource type="BoxMesh" id="BoxMesh_2ya8o"]
+size = Vector3(0.55, 0.45, 2.75)
+
+[sub_resource type="BoxMesh" id="BoxMesh_l6f7w"]
+size = Vector3(0.22, 7.2, 0.12)
+
+[sub_resource type="BoxMesh" id="BoxMesh_tk3q5"]
+size = Vector3(0.22, 0.14, 2.2)
+
+[node name="Cathedral" type="Node3D" unique_id=573789801]
+script = ExtResource("1_13gs8")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=2124521872]
+environment = SubResource("Environment_gmdar")
+
+[node name="Lights" type="Node3D" parent="." unique_id=486959950]
+
+[node name="MainLight" type="DirectionalLight3D" parent="Lights" unique_id=2123390955]
+transform = Transform3D(0.8, -0.52449435, 0.29138577, 0, 0.48564294, 0.87415725, -0.6, -0.6993258, 0.38851437, 6, 18, 8)
+light_color = Color(1, 0.95686275, 0.8784314, 1)
+light_energy = 1.35
+shadow_enabled = true
+shadow_bias = 0.04
+directional_shadow_max_distance = 42.0
+
+[node name="RimLight" type="DirectionalLight3D" parent="Lights" unique_id=965912630]
+transform = Transform3D(-0.86824316, 0.29620603, -0.39801484, 0, 0.8022246, 0.59702235, 0.49613893, 0.51836056, -0.696526, -8, 12, -14)
+light_color = Color(0.5764706, 0.77254903, 0.99215686, 1)
+light_energy = 0.55
+
+[node name="BoardGlow" type="OmniLight3D" parent="Lights" unique_id=1646046508]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 7.5, 0)
+light_color = Color(0.99215686, 0.9019608, 0.5411765, 1)
+light_energy = 1.1
+omni_range = 22.0
+omni_attenuation = 1.5
+
+[node name="RoseGlow" type="OmniLight3D" parent="Lights" unique_id=1624563729]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 8.8, -17.5)
+light_color = Color(0.5058824, 0.54901963, 0.972549, 1)
+light_energy = 1.8
+omni_range = 16.0
+
+[node name="BoardGuideEditorOnly" type="MeshInstance3D" parent="." unique_id=722364635]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.26, 0)
+material_override = SubResource("StandardMaterial3D_exr14")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_y2yx5")
+
+[node name="Architecture" type="Node3D" parent="." unique_id=1409860484]
+
+[node name="SanctuaryFloor" type="MeshInstance3D" parent="Architecture" unique_id=1281841657]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.85, 0)
+material_override = SubResource("StandardMaterial3D_4i76d")
+mesh = SubResource("CylinderMesh_2swoh")
+
+[node name="Walls" type="Node3D" parent="Architecture" unique_id=50473362]
+
+[node name="SideWall_West" type="MeshInstance3D" parent="Architecture/Walls" unique_id=1280463701]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -13.1, 6.7, 0)
+material_override = SubResource("StandardMaterial3D_4i76d")
+mesh = SubResource("BoxMesh_rjqms")
+
+[node name="Plinth_West" type="MeshInstance3D" parent="Architecture/Walls" unique_id=704322169]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12.8, 0.1, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_i0bos")
+
+[node name="Cornice_West" type="MeshInstance3D" parent="Architecture/Walls" unique_id=1983446181]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12.75, 13.8, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_jugub")
+
+[node name="SideWall_East" type="MeshInstance3D" parent="Architecture/Walls" unique_id=198021392]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 13.1, 6.7, 0)
+material_override = SubResource("StandardMaterial3D_4i76d")
+mesh = SubResource("BoxMesh_rjqms")
+
+[node name="Plinth_East" type="MeshInstance3D" parent="Architecture/Walls" unique_id=309835413]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 12.8, 0.1, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_i0bos")
+
+[node name="Cornice_East" type="MeshInstance3D" parent="Architecture/Walls" unique_id=1914003903]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 12.75, 13.8, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_jugub")
+
+[node name="NorthWall" type="MeshInstance3D" parent="Architecture/Walls" unique_id=1656689863]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 7.4, -20.3)
+material_override = SubResource("StandardMaterial3D_4i76d")
+mesh = SubResource("BoxMesh_8lhfd")
+
+[node name="Windows" type="Node3D" parent="Architecture" unique_id=1730203291]
+
+[node name="Window_01_West" type="Node3D" parent="Architecture/Windows" unique_id=1770408164]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12.72, 6, -10.5)
+
+[node name="Glass" type="MeshInstance3D" parent="Architecture/Windows/Window_01_West" unique_id=1143558733]
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 0.05, 0, 0)
+material_override = SubResource("StandardMaterial3D_sfaj7")
+mesh = SubResource("QuadMesh_2hhbf")
+
+[node name="JambLeft" type="MeshInstance3D" parent="Architecture/Windows/Window_01_West" unique_id=1401043781]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.08, 0, -1.15)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_d1da5")
+
+[node name="JambRight" type="MeshInstance3D" parent="Architecture/Windows/Window_01_West" unique_id=1373430375]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.08, 0, 1.15)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_d1da5")
+
+[node name="Sill" type="MeshInstance3D" parent="Architecture/Windows/Window_01_West" unique_id=302954561]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.12, -3.72, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_f5l5q")
+
+[node name="Lintel" type="MeshInstance3D" parent="Architecture/Windows/Window_01_West" unique_id=1351984521]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.1, 3.72, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_2ya8o")
+
+[node name="MullionV" type="MeshInstance3D" parent="Architecture/Windows/Window_01_West" unique_id=765051966]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.1, 0, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_l6f7w")
+
+[node name="MullionH1" type="MeshInstance3D" parent="Architecture/Windows/Window_01_West" unique_id=2098306524]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.1, 1.3, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_tk3q5")
+
+[node name="MullionH2" type="MeshInstance3D" parent="Architecture/Windows/Window_01_West" unique_id=1397162128]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.1, -1.3, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_tk3q5")
+
+[node name="Window_02_East" type="Node3D" parent="Architecture/Windows" unique_id=1988492085]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 12.72, 6, -10.5)
+
+[node name="Glass" type="MeshInstance3D" parent="Architecture/Windows/Window_02_East" unique_id=372410517]
+transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, -0.05, 0, 0)
+material_override = SubResource("StandardMaterial3D_sfaj7")
+mesh = SubResource("QuadMesh_2hhbf")
+
+[node name="JambLeft" type="MeshInstance3D" parent="Architecture/Windows/Window_02_East" unique_id=1434366774]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.08, 0, -1.15)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_d1da5")
+
+[node name="JambRight" type="MeshInstance3D" parent="Architecture/Windows/Window_02_East" unique_id=1081686129]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.08, 0, 1.15)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_d1da5")
+
+[node name="Sill" type="MeshInstance3D" parent="Architecture/Windows/Window_02_East" unique_id=1070971068]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.12, -3.72, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_f5l5q")
+
+[node name="Lintel" type="MeshInstance3D" parent="Architecture/Windows/Window_02_East" unique_id=834012771]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.1, 3.72, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_2ya8o")
+
+[node name="MullionV" type="MeshInstance3D" parent="Architecture/Windows/Window_02_East" unique_id=1930360442]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.1, 0, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_l6f7w")
+
+[node name="MullionH1" type="MeshInstance3D" parent="Architecture/Windows/Window_02_East" unique_id=610929631]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.1, 1.3, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_tk3q5")
+
+[node name="MullionH2" type="MeshInstance3D" parent="Architecture/Windows/Window_02_East" unique_id=1584227707]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.1, -1.3, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_tk3q5")
+
+[node name="Window_03_West" type="Node3D" parent="Architecture/Windows" unique_id=455563764]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12.72, 6, -3.5)
+
+[node name="Glass" type="MeshInstance3D" parent="Architecture/Windows/Window_03_West" unique_id=1627403872]
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 0.05, 0, 0)
+material_override = SubResource("StandardMaterial3D_sfaj7")
+mesh = SubResource("QuadMesh_2hhbf")
+
+[node name="JambLeft" type="MeshInstance3D" parent="Architecture/Windows/Window_03_West" unique_id=570381407]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.08, 0, -1.15)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_d1da5")
+
+[node name="JambRight" type="MeshInstance3D" parent="Architecture/Windows/Window_03_West" unique_id=1266284493]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.08, 0, 1.15)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_d1da5")
+
+[node name="Sill" type="MeshInstance3D" parent="Architecture/Windows/Window_03_West" unique_id=2006233887]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.12, -3.72, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_f5l5q")
+
+[node name="Lintel" type="MeshInstance3D" parent="Architecture/Windows/Window_03_West" unique_id=866904264]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.1, 3.72, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_2ya8o")
+
+[node name="MullionV" type="MeshInstance3D" parent="Architecture/Windows/Window_03_West" unique_id=65579793]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.1, 0, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_l6f7w")
+
+[node name="MullionH1" type="MeshInstance3D" parent="Architecture/Windows/Window_03_West" unique_id=2142031182]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.1, 1.3, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_tk3q5")
+
+[node name="MullionH2" type="MeshInstance3D" parent="Architecture/Windows/Window_03_West" unique_id=21644197]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.1, -1.3, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_tk3q5")
+
+[node name="Window_04_East" type="Node3D" parent="Architecture/Windows" unique_id=849881170]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 12.72, 6, -3.5)
+
+[node name="Glass" type="MeshInstance3D" parent="Architecture/Windows/Window_04_East" unique_id=544504128]
+transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, -0.05, 0, 0)
+material_override = SubResource("StandardMaterial3D_sfaj7")
+mesh = SubResource("QuadMesh_2hhbf")
+
+[node name="JambLeft" type="MeshInstance3D" parent="Architecture/Windows/Window_04_East" unique_id=1991107289]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.08, 0, -1.15)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_d1da5")
+
+[node name="JambRight" type="MeshInstance3D" parent="Architecture/Windows/Window_04_East" unique_id=1284237059]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.08, 0, 1.15)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_d1da5")
+
+[node name="Sill" type="MeshInstance3D" parent="Architecture/Windows/Window_04_East" unique_id=1474736385]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.12, -3.72, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_f5l5q")
+
+[node name="Lintel" type="MeshInstance3D" parent="Architecture/Windows/Window_04_East" unique_id=732356935]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.1, 3.72, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_2ya8o")
+
+[node name="MullionV" type="MeshInstance3D" parent="Architecture/Windows/Window_04_East" unique_id=1089890742]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.1, 0, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_l6f7w")
+
+[node name="MullionH1" type="MeshInstance3D" parent="Architecture/Windows/Window_04_East" unique_id=466447464]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.1, 1.3, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_tk3q5")
+
+[node name="MullionH2" type="MeshInstance3D" parent="Architecture/Windows/Window_04_East" unique_id=700299058]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.1, -1.3, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_tk3q5")
+
+[node name="Window_05_West" type="Node3D" parent="Architecture/Windows" unique_id=680587821]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12.72, 6, 3.5)
+
+[node name="Glass" type="MeshInstance3D" parent="Architecture/Windows/Window_05_West" unique_id=1497378299]
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 0.05, 0, 0)
+material_override = SubResource("StandardMaterial3D_sfaj7")
+mesh = SubResource("QuadMesh_2hhbf")
+
+[node name="JambLeft" type="MeshInstance3D" parent="Architecture/Windows/Window_05_West" unique_id=122932259]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.08, 0, -1.15)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_d1da5")
+
+[node name="JambRight" type="MeshInstance3D" parent="Architecture/Windows/Window_05_West" unique_id=1150516692]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.08, 0, 1.15)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_d1da5")
+
+[node name="Sill" type="MeshInstance3D" parent="Architecture/Windows/Window_05_West" unique_id=336504196]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.12, -3.72, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_f5l5q")
+
+[node name="Lintel" type="MeshInstance3D" parent="Architecture/Windows/Window_05_West" unique_id=200734207]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.1, 3.72, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_2ya8o")
+
+[node name="MullionV" type="MeshInstance3D" parent="Architecture/Windows/Window_05_West" unique_id=11744289]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.1, 0, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_l6f7w")
+
+[node name="MullionH1" type="MeshInstance3D" parent="Architecture/Windows/Window_05_West" unique_id=984461712]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.1, 1.3, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_tk3q5")
+
+[node name="MullionH2" type="MeshInstance3D" parent="Architecture/Windows/Window_05_West" unique_id=379581224]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.1, -1.3, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_tk3q5")
+
+[node name="Window_06_East" type="Node3D" parent="Architecture/Windows" unique_id=157741152]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 12.72, 6, 3.5)
+
+[node name="Glass" type="MeshInstance3D" parent="Architecture/Windows/Window_06_East" unique_id=674003612]
+transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, -0.05, 0, 0)
+material_override = SubResource("StandardMaterial3D_sfaj7")
+mesh = SubResource("QuadMesh_2hhbf")
+
+[node name="JambLeft" type="MeshInstance3D" parent="Architecture/Windows/Window_06_East" unique_id=1324610276]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.08, 0, -1.15)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_d1da5")
+
+[node name="JambRight" type="MeshInstance3D" parent="Architecture/Windows/Window_06_East" unique_id=1967582407]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.08, 0, 1.15)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_d1da5")
+
+[node name="Sill" type="MeshInstance3D" parent="Architecture/Windows/Window_06_East" unique_id=1062021382]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.12, -3.72, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_f5l5q")
+
+[node name="Lintel" type="MeshInstance3D" parent="Architecture/Windows/Window_06_East" unique_id=1961399620]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.1, 3.72, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_2ya8o")
+
+[node name="MullionV" type="MeshInstance3D" parent="Architecture/Windows/Window_06_East" unique_id=1876884040]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.1, 0, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_l6f7w")
+
+[node name="MullionH1" type="MeshInstance3D" parent="Architecture/Windows/Window_06_East" unique_id=658631455]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.1, 1.3, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_tk3q5")
+
+[node name="MullionH2" type="MeshInstance3D" parent="Architecture/Windows/Window_06_East" unique_id=902316916]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.1, -1.3, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_tk3q5")
+
+[node name="Window_07_West" type="Node3D" parent="Architecture/Windows" unique_id=224477730]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12.72, 6, 10.5)
+
+[node name="Glass" type="MeshInstance3D" parent="Architecture/Windows/Window_07_West" unique_id=1220982067]
+transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 0.05, 0, 0)
+material_override = SubResource("StandardMaterial3D_sfaj7")
+mesh = SubResource("QuadMesh_2hhbf")
+
+[node name="JambLeft" type="MeshInstance3D" parent="Architecture/Windows/Window_07_West" unique_id=987804943]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.08, 0, -1.15)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_d1da5")
+
+[node name="JambRight" type="MeshInstance3D" parent="Architecture/Windows/Window_07_West" unique_id=663747908]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.08, 0, 1.15)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_d1da5")
+
+[node name="Sill" type="MeshInstance3D" parent="Architecture/Windows/Window_07_West" unique_id=1155676055]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.12, -3.72, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_f5l5q")
+
+[node name="Lintel" type="MeshInstance3D" parent="Architecture/Windows/Window_07_West" unique_id=347909266]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.1, 3.72, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_2ya8o")
+
+[node name="MullionV" type="MeshInstance3D" parent="Architecture/Windows/Window_07_West" unique_id=1719457713]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.1, 0, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_l6f7w")
+
+[node name="MullionH1" type="MeshInstance3D" parent="Architecture/Windows/Window_07_West" unique_id=1591816704]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.1, 1.3, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_tk3q5")
+
+[node name="MullionH2" type="MeshInstance3D" parent="Architecture/Windows/Window_07_West" unique_id=783177970]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.1, -1.3, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_tk3q5")
+
+[node name="Window_08_East" type="Node3D" parent="Architecture/Windows" unique_id=1763940628]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 12.72, 6, 10.5)
+
+[node name="Glass" type="MeshInstance3D" parent="Architecture/Windows/Window_08_East" unique_id=2058948220]
+transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, -0.05, 0, 0)
+material_override = SubResource("StandardMaterial3D_sfaj7")
+mesh = SubResource("QuadMesh_2hhbf")
+
+[node name="JambLeft" type="MeshInstance3D" parent="Architecture/Windows/Window_08_East" unique_id=1870344471]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.08, 0, -1.15)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_d1da5")
+
+[node name="JambRight" type="MeshInstance3D" parent="Architecture/Windows/Window_08_East" unique_id=405691117]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.08, 0, 1.15)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_d1da5")
+
+[node name="Sill" type="MeshInstance3D" parent="Architecture/Windows/Window_08_East" unique_id=509619369]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.12, -3.72, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_f5l5q")
+
+[node name="Lintel" type="MeshInstance3D" parent="Architecture/Windows/Window_08_East" unique_id=1801610378]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.1, 3.72, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_2ya8o")
+
+[node name="MullionV" type="MeshInstance3D" parent="Architecture/Windows/Window_08_East" unique_id=1107675340]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.1, 0, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_l6f7w")
+
+[node name="MullionH1" type="MeshInstance3D" parent="Architecture/Windows/Window_08_East" unique_id=1009307434]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.1, 1.3, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_tk3q5")
+
+[node name="MullionH2" type="MeshInstance3D" parent="Architecture/Windows/Window_08_East" unique_id=604306627]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.1, -1.3, 0)
+material_override = SubResource("StandardMaterial3D_ffjak")
+mesh = SubResource("BoxMesh_tk3q5")
+
+[node name="GothicDais" type="Node3D" parent="." unique_id=1914500181 instance=ExtResource("2_03ppt")]
+transform = Transform3D(11.8, 0, 0, 0, 11.8, 0, 0, 0, 11.8, 0, -3.1528003, 0)
+
+[node name="NorthRoseWindow" type="Node3D" parent="." unique_id=2059477265 instance=ExtResource("3_q8hd5")]
+transform = Transform3D(-3.9229835e-07, 0, 8.97474, 0, 8.97474, 0, -8.97474, 0, -3.9229835e-07, 0, 8.8, -19.5)
+
+[node name="Columns" type="Node3D" parent="." unique_id=93606262]
+
+[node name="Column_01_West" type="Node3D" parent="Columns" unique_id=1458605481 instance=ExtResource("4_t11wc")]
+transform = Transform3D(11.2, 0, 0, 0, 11.2, 0, 0, 0, 11.2, -10.5, 5, -14)
+
+[node name="Column_02_East" type="Node3D" parent="Columns" unique_id=1348630688 instance=ExtResource("4_t11wc")]
+transform = Transform3D(11.2, 0, 0, 0, 11.2, 0, 0, 0, 11.2, 10.5, 5, -14)
+
+[node name="Column_03_West" type="Node3D" parent="Columns" unique_id=1848683008 instance=ExtResource("4_t11wc")]
+transform = Transform3D(11.2, 0, 0, 0, 11.2, 0, 0, 0, 11.2, -10.5, 5, -7)
+
+[node name="Column_04_East" type="Node3D" parent="Columns" unique_id=2128850112 instance=ExtResource("4_t11wc")]
+transform = Transform3D(11.2, 0, 0, 0, 11.2, 0, 0, 0, 11.2, 10.5, 5, -7)
+
+[node name="Column_05_West" type="Node3D" parent="Columns" unique_id=1426462896 instance=ExtResource("4_t11wc")]
+transform = Transform3D(11.2, 0, 0, 0, 11.2, 0, 0, 0, 11.2, -10.5, 5, 0)
+
+[node name="Column_06_East" type="Node3D" parent="Columns" unique_id=2039918354 instance=ExtResource("4_t11wc")]
+transform = Transform3D(11.2, 0, 0, 0, 11.2, 0, 0, 0, 11.2, 10.5, 5, 0)
+
+[node name="Column_07_West" type="Node3D" parent="Columns" unique_id=2079377389 instance=ExtResource("4_t11wc")]
+transform = Transform3D(11.2, 0, 0, 0, 11.2, 0, 0, 0, 11.2, -10.5, 5, 7)
+
+[node name="Column_08_East" type="Node3D" parent="Columns" unique_id=752583017 instance=ExtResource("4_t11wc")]
+transform = Transform3D(11.2, 0, 0, 0, 11.2, 0, 0, 0, 11.2, 10.5, 5, 7)
+
+[node name="Column_09_West" type="Node3D" parent="Columns" unique_id=1132490981 instance=ExtResource("4_t11wc")]
+transform = Transform3D(11.2, 0, 0, 0, 11.2, 0, 0, 0, 11.2, -10.5, 5, 14)
+
+[node name="Column_10_East" type="Node3D" parent="Columns" unique_id=866374713 instance=ExtResource("4_t11wc")]
+transform = Transform3D(11.2, 0, 0, 0, 11.2, 0, 0, 0, 11.2, 10.5, 5, 14)
+
+[node name="Arches" type="Node3D" parent="." unique_id=1429983841]
+
+[node name="Arch_01" type="Node3D" parent="Arches" unique_id=50675737 instance=ExtResource("5_x1so2")]
+transform = Transform3D(-9.44166e-07, 0, 21.6, 0, 21.6, 0, -21.6, 0, -9.44166e-07, 0, 18.843945, -14)
+
+[node name="Arch_02" type="Node3D" parent="Arches" unique_id=1038836458 instance=ExtResource("5_x1so2")]
+transform = Transform3D(-9.44166e-07, 0, 21.6, 0, 21.6, 0, -21.6, 0, -9.44166e-07, 0, 18.843945, -7)
+
+[node name="Arch_03" type="Node3D" parent="Arches" unique_id=958852299 instance=ExtResource("5_x1so2")]
+transform = Transform3D(-9.44166e-07, 0, 21.6, 0, 21.6, 0, -21.6, 0, -9.44166e-07, 0, 18.843945, 7)
+
+[node name="Arch_04" type="Node3D" parent="Arches" unique_id=1200844067 instance=ExtResource("5_x1so2")]
+transform = Transform3D(-9.44166e-07, 0, 21.6, 0, 21.6, 0, -21.6, 0, -9.44166e-07, 0, 18.843945, 14)
+
+[node name="Candles" type="Node3D" parent="." unique_id=1904358769]
+
+[node name="Candle_01" type="Node3D" parent="Candles" unique_id=1007027559 instance=ExtResource("6_6cdcw")]
+transform = Transform3D(1.05, 0, 0, 0, 1.05, 0, 0, 0, 1.05, 7.2, 4.6, 0)
+
+[node name="Candle_02" type="Node3D" parent="Candles" unique_id=277721567 instance=ExtResource("6_6cdcw")]
+transform = Transform3D(0.9866772, 0, -0.35912114, 0, 1.05, 0, 0.35912114, 0, 0.9866772, 8.83311, 5.75, 3.2149894)
+
+[node name="Candle_03" type="Node3D" parent="Candles" unique_id=1007755584 instance=ExtResource("6_6cdcw")]
+transform = Transform3D(0.8043466, 0, -0.674927, 0, 1.05, 0, 0.674927, 0, 0.8043466, 8.886116, 6.8999996, 7.456337)
+
+[node name="Candle_04" type="Node3D" parent="Candles" unique_id=514851280 instance=ExtResource("6_6cdcw")]
+transform = Transform3D(0.5249999, 0, -0.9093267, 0, 1.05, 0, 0.9093267, 0, 0.5249999, 3.5999997, 8.049999, 6.235383)
+
+[node name="Candle_05" type="Node3D" parent="Candles" unique_id=887253668 instance=ExtResource("6_6cdcw")]
+transform = Transform3D(0.1823305, 0, -1.0340481, 0, 1.05, 0, 1.0340481, 0, 0.1823305, 1.6322922, 4.6, 9.257193)
+
+[node name="Candle_06" type="Node3D" parent="Candles" unique_id=1012402127 instance=ExtResource("6_6cdcw")]
+transform = Transform3D(-0.1823307, 0, -1.0340481, 0, 1.05, 0, 1.0340481, 0, -0.1823307, -2.0143204, 5.75, 11.42377)
+
+[node name="Candle_07" type="Node3D" parent="Candles" unique_id=907516668 instance=ExtResource("6_6cdcw")]
+transform = Transform3D(-0.52500004, 0, -0.9093266, 0, 1.05, 0, 0.9093266, 0, -0.52500004, -3.6000004, 6.8999996, 6.2353826)
+
+[node name="Candle_08" type="Node3D" parent="Candles" unique_id=1293631991 instance=ExtResource("6_6cdcw")]
+transform = Transform3D(-0.8043468, 0, -0.6749268, 0, 1.05, 0, 0.6749268, 0, -0.8043468, -7.200819, 8.049999, 6.042202)
+
+[node name="Candle_09" type="Node3D" parent="Candles" unique_id=560152004 instance=ExtResource("6_6cdcw")]
+transform = Transform3D(-0.9866773, 0, -0.359121, 0, 1.05, 0, 0.359121, 0, -0.9866773, -10.900435, 4.6, 3.9674323)
+
+[node name="Candle_10" type="Node3D" parent="Candles" unique_id=684240289 instance=ExtResource("6_6cdcw")]
+transform = Transform3D(-1.05, 0, 9.1793915e-08, 0, 1.05, 0, -9.1793915e-08, 0, -1.05, -7.2, 5.75, -6.29444e-07)
+
+[node name="Candle_11" type="Node3D" parent="Candles" unique_id=736752003 instance=ExtResource("6_6cdcw")]
+transform = Transform3D(-0.9866771, 0, 0.35912138, 0, 1.05, 0, -0.35912138, 0, -0.9866771, -8.83311, 6.8999996, -3.2149916)
+
+[node name="Candle_12" type="Node3D" parent="Candles" unique_id=1808141615 instance=ExtResource("6_6cdcw")]
+transform = Transform3D(-0.8043467, 0, 0.67492694, 0, 1.05, 0, -0.67492694, 0, -0.8043467, -8.886116, 8.049999, -7.456336)
+
+[node name="Candle_13" type="Node3D" parent="Candles" unique_id=1727417697 instance=ExtResource("6_6cdcw")]
+transform = Transform3D(-0.52499986, 0, 0.9093267, 0, 1.05, 0, -0.9093267, 0, -0.52499986, -3.5999992, 4.6, -6.235383)
+
+[node name="Candle_14" type="Node3D" parent="Candles" unique_id=1451206113 instance=ExtResource("6_6cdcw")]
+transform = Transform3D(-0.18233053, 0, 1.0340481, 0, 1.05, 0, -1.0340481, 0, -0.18233053, -1.6322924, 5.75, -9.257193)
+
+[node name="Candle_15" type="Node3D" parent="Candles" unique_id=1233411030 instance=ExtResource("6_6cdcw")]
+transform = Transform3D(0.18233106, 0, 1.034048, 0, 1.05, 0, -1.034048, 0, 0.18233106, 2.0143242, 6.8999996, -11.423769)
+
+[node name="Candle_16" type="Node3D" parent="Candles" unique_id=1729456248 instance=ExtResource("6_6cdcw")]
+transform = Transform3D(0.52499986, 0, 0.9093267, 0, 1.05, 0, -0.9093267, 0, 0.52499986, 3.5999992, 8.049999, -6.235383)
+
+[node name="Candle_17" type="Node3D" parent="Candles" unique_id=1006264046 instance=ExtResource("6_6cdcw")]
+transform = Transform3D(0.8043468, 0, 0.67492676, 0, 1.05, 0, -0.67492676, 0, 0.8043468, 7.200819, 4.6, -6.0422015)
+
+[node name="Candle_18" type="Node3D" parent="Candles" unique_id=940837576 instance=ExtResource("6_6cdcw")]
+transform = Transform3D(0.9866771, 0, 0.35912135, 0, 1.05, 0, -0.35912135, 0, 0.9866771, 10.9004345, 5.75, -3.9674363)

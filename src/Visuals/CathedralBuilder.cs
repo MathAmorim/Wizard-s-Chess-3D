@@ -4,8 +4,16 @@ using Godot;
 
 namespace WizardsChess.Visuals;
 
+/// <summary>
+/// Root script of scenes/cathedral.tscn.
+/// In-game: hides the editor-only BoardGuideEditorOnly mesh and animates
+/// all floating candles found under the "Candles" child node.
+/// Also provides BakeCathedralScene() to generate/regenerate scenes/cathedral.tscn.
+/// </summary>
 public partial class CathedralBuilder : Node3D
 {
+    public const string CathedralScenePath = "res://scenes/cathedral.tscn";
+
     private const string ColumnAssetPath = "res://assets/models/cathedral/gothic_column.glb";
     private const string ArchAssetPath = "res://assets/models/cathedral/gothic_arch.glb";
     private const string RoseWindowAssetPath = "res://assets/models/cathedral/gothic_rose_window.glb";
@@ -23,282 +31,63 @@ public partial class CathedralBuilder : Node3D
         public float Phase { get; init; }
     }
 
-    public void Build(ChessMaterialLibrary materials)
+    public override void _Ready()
     {
-        BuildEnvironmentAndLights();
-
-        // Sanctuary slate floor beneath the raised chessboard dais
-        var floor = new MeshInstance3D
+        // Hide the editor-only chessboard footprint guide at runtime
+        Node3D? guide = GetNodeOrNull<Node3D>("BoardGuideEditorOnly");
+        if (guide != null)
         {
-            Mesh = new CylinderMesh { TopRadius = 28f, BottomRadius = 28f, Height = 0.5f, RadialSegments = 48 },
-            MaterialOverride = materials.CathedralDarkStoneMat,
-            Position = new Vector3(0f, -0.85f, 0f)
-        };
-        AddChild(floor);
-
-        // Raised stepped stone dais under the chessboard (Tripo .glb with procedural fallback)
-        Node3D? tripoDais = ModelLoader.LoadFitWidth(DaisAssetPath, 11.8f, PivotAnchor.TopCenter);
-        if (tripoDais != null)
-        {
-            tripoDais.Name = "GothicDais";
-            tripoDais.Position = new Vector3(0f, -0.47f, 0f);
-            AddChild(tripoDais);
-        }
-        else
-        {
-            AddChild(new MeshInstance3D
-            {
-                Mesh = new BoxMesh { Size = new Vector3(11.4f, 0.45f, 11.4f) },
-                MaterialOverride = materials.CathedralStoneMat,
-                Position = new Vector3(0f, -0.58f, 0f)
-            });
+            guide.Visible = false;
         }
 
-        // Clustered Gothic Columns + Transverse Pointed Vault Arches
-        float[] colZPositions = { -14f, -7f, 0f, 7f, 14f };
-        const float colXOffset = 10.5f;
+        RegisterCandlesFromTree();
+    }
 
-        foreach (float zPos in colZPositions)
-        {
-            foreach (int side in new[] { -1, 1 })
-            {
-                Node3D col = ModelLoader.LoadFitHeight(ColumnAssetPath, 11.2f, PivotAnchor.BottomCenter)
-                    ?? CreateClusteredColumn(materials.CathedralStoneMat);
-                col.Position = new Vector3(side * colXOffset, -0.6f, zPos);
-                AddChild(col);
-            }
+    private void RegisterCandlesFromTree()
+    {
+        _candles.Clear();
+        Node? candlesRoot = GetNodeOrNull("Candles");
+        if (candlesRoot == null) return;
 
-            // Omit central z=0 arch so Top-Down view directly above the board is 100% unobstructed
-            if (MathF.Abs(zPos) > 0.5f)
-            {
-                Node3D? tripoArch = ModelLoader.LoadFitWidth(ArchAssetPath, colXOffset * 2f + 0.6f, PivotAnchor.BottomCenter);
-                if (tripoArch != null)
-                {
-                    // Tripo arch spans along Z in its native space -> rotate 90° around Y to span across X
-                    tripoArch.Rotation = new Vector3(0f, Mathf.Pi * 0.5f, 0f);
-                    tripoArch.Position = new Vector3(0f, 9.8f, zPos);
-                    AddChild(tripoArch);
-                }
-                else
-                {
-                    Node3D fallbackArch = CreatePointedArch(colXOffset * 2f, 7.2f, 0.42f, materials.CathedralStoneMat);
-                    fallbackArch.Position = new Vector3(0f, 10.1f, zPos);
-                    AddChild(fallbackArch);
-                }
-            }
-        }
-
-        // Continuous Gothic Cathedral Side Walls + North Sanctuary Wall (so windows are embedded, never floating)
-        BuildCathedralWallsAndWindows(materials);
-
-        // Grand North Rose Window behind Black's side (Tripo .glb with procedural fallback)
-        Node3D? tripoRose = ModelLoader.LoadFitHeight(RoseWindowAssetPath, 8.8f, PivotAnchor.Center);
-        if (tripoRose != null)
-        {
-            tripoRose.Name = "NorthRoseWindow";
-            // Tripo rose window faces X in native space -> rotate 90° around Y to face +Z (toward chessboard)
-            tripoRose.Rotation = new Vector3(0f, Mathf.Pi * 0.5f, 0f);
-            tripoRose.Position = new Vector3(0f, 8.8f, -19.5f);
-            AddChild(tripoRose);
-
-            var roseGlow = new OmniLight3D
-            {
-                LightColor = Color.FromHtml("#818cf8"),
-                LightEnergy = 1.8f,
-                OmniRange = 16f,
-                Position = new Vector3(0f, 8.8f, -17.5f)
-            };
-            AddChild(roseGlow);
-        }
-        else
-        {
-            BuildProceduralRoseWindow(materials);
-        }
-
-        // 18 Floating Enchanted Cathedral Candles (Tripo .glb with procedural fallback)
-        var candleBodyMat = new StandardMaterial3D
-        {
-            AlbedoColor = Color.FromHtml("#fef3c7"),
-            Roughness = 0.65f
-        };
-        var flameMat = new StandardMaterial3D
-        {
-            AlbedoColor = Color.FromHtml("#fde047"),
-            EmissionEnabled = true,
-            Emission = Color.FromHtml("#fde047"),
-            EmissionEnergyMultiplier = 2.2f,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
-        };
-
-        var waxMesh = new CylinderMesh { TopRadius = 0.08f, BottomRadius = 0.09f, Height = 0.65f, RadialSegments = 10 };
-        var flameMesh = new CylinderMesh { TopRadius = 0.001f, BottomRadius = 0.06f, Height = 0.18f, RadialSegments = 8 };
         var rng = new Random(777);
-
-        for (int i = 0; i < 18; i++)
+        foreach (Node child in candlesRoot.GetChildren())
         {
-            float angle = (float)i / 18f * Mathf.Tau;
-            float radius = 7.2f + (i % 3) * 2.2f;
-            float baseY = 4.6f + (i % 4) * 1.15f;
-
-            Node3D? candleGroup = ModelLoader.LoadFitHeight(CandleAssetPath, 1.05f, PivotAnchor.Center);
-            if (candleGroup == null)
+            if (child is Node3D candleNode)
             {
-                candleGroup = new Node3D();
-                candleGroup.AddChild(new MeshInstance3D { Mesh = waxMesh, MaterialOverride = candleBodyMat });
-                candleGroup.AddChild(new MeshInstance3D { Mesh = flameMesh, MaterialOverride = flameMat, Position = new Vector3(0f, 0.44f, 0f) });
-            }
-
-            candleGroup.Position = new Vector3(Mathf.Cos(angle) * radius, baseY, Mathf.Sin(angle) * radius);
-            candleGroup.Rotation = new Vector3(0f, -angle, 0f);
-            AddChild(candleGroup);
-
-            _candles.Add(new FloatingCandle
-            {
-                Node = candleGroup,
-                BaseY = baseY,
-                Speed = 1.1f + (float)rng.NextDouble() * 0.8f,
-                Phase = (float)(rng.NextDouble() * Mathf.Tau)
-            });
-        }
-    }
-
-    private void BuildCathedralWallsAndWindows(ChessMaterialLibrary materials)
-    {
-        var sideWallMesh = new BoxMesh { Size = new Vector3(0.6f, 15.0f, 40.0f) };
-        var corniceMesh = new BoxMesh { Size = new Vector3(1.1f, 0.55f, 40.0f) };
-        var plinthWallMesh = new BoxMesh { Size = new Vector3(1.0f, 1.4f, 40.0f) };
-
-        foreach (int side in new[] { -1, 1 })
-        {
-            // Main Gothic side wall
-            AddChild(new MeshInstance3D
-            {
-                Mesh = sideWallMesh,
-                MaterialOverride = materials.CathedralDarkStoneMat,
-                Position = new Vector3(side * 13.1f, 6.7f, 0f)
-            });
-            // Lower stone wainscot plinth
-            AddChild(new MeshInstance3D
-            {
-                Mesh = plinthWallMesh,
-                MaterialOverride = materials.CathedralStoneMat,
-                Position = new Vector3(side * 12.8f, 0.1f, 0f)
-            });
-            // Upper stone cornice
-            AddChild(new MeshInstance3D
-            {
-                Mesh = corniceMesh,
-                MaterialOverride = materials.CathedralStoneMat,
-                Position = new Vector3(side * 12.75f, 13.8f, 0f)
-            });
-        }
-
-        // North Sanctuary back wall behind the Rose Window
-        AddChild(new MeshInstance3D
-        {
-            Mesh = new BoxMesh { Size = new Vector3(26.8f, 16.5f, 0.7f) },
-            MaterialOverride = materials.CathedralDarkStoneMat,
-            Position = new Vector3(0f, 7.4f, -20.3f)
-        });
-
-        // Embedded Gothic Stained-Glass Lancet Windows with carved stone frames & mullions
-        var lancetMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(0.231f, 0.510f, 0.965f, 0.34f),
-            EmissionEnabled = true,
-            Emission = Color.FromHtml("#3b82f6"),
-            EmissionEnergyMultiplier = 1.35f,
-            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
-        };
-        var glassMesh = new QuadMesh { Size = new Vector2(2.1f, 7.2f) };
-        var jambMesh = new BoxMesh { Size = new Vector3(0.45f, 7.7f, 0.32f) };
-        var sillMesh = new BoxMesh { Size = new Vector3(0.65f, 0.34f, 2.85f) };
-        var mullionV = new BoxMesh { Size = new Vector3(0.22f, 7.2f, 0.12f) };
-        var mullionH = new BoxMesh { Size = new Vector3(0.22f, 0.14f, 2.2f) };
-        var lintelArch = new BoxMesh { Size = new Vector3(0.55f, 0.45f, 2.75f) };
-
-        foreach (float zPos in new[] { -10.5f, -3.5f, 3.5f, 10.5f })
-        {
-            foreach (int side in new[] { -1, 1 })
-            {
-                var winGroup = new Node3D
+                _candles.Add(new FloatingCandle
                 {
-                    Position = new Vector3(side * 12.72f, 6.0f, zPos)
-                };
-
-                // Glowing stained glass slightly proud of the dark wall
-                winGroup.AddChild(new MeshInstance3D
-                {
-                    Mesh = glassMesh,
-                    MaterialOverride = lancetMat,
-                    Position = new Vector3(-side * 0.05f, 0f, 0f),
-                    Rotation = new Vector3(0f, side == -1 ? Mathf.Pi * 0.5f : -Mathf.Pi * 0.5f, 0f)
+                    Node = candleNode,
+                    BaseY = candleNode.Position.Y,
+                    Speed = 1.1f + (float)rng.NextDouble() * 0.8f,
+                    Phase = (float)(rng.NextDouble() * Mathf.Tau)
                 });
-
-                // Left & right carved stone jambs
-                winGroup.AddChild(new MeshInstance3D { Mesh = jambMesh, MaterialOverride = materials.CathedralStoneMat, Position = new Vector3(-side * 0.08f, 0f, -1.15f) });
-                winGroup.AddChild(new MeshInstance3D { Mesh = jambMesh, MaterialOverride = materials.CathedralStoneMat, Position = new Vector3(-side * 0.08f, 0f,  1.15f) });
-
-                // Sill & top lintel
-                winGroup.AddChild(new MeshInstance3D { Mesh = sillMesh, MaterialOverride = materials.CathedralStoneMat, Position = new Vector3(-side * 0.12f, -3.72f, 0f) });
-                winGroup.AddChild(new MeshInstance3D { Mesh = lintelArch, MaterialOverride = materials.CathedralStoneMat, Position = new Vector3(-side * 0.10f, 3.72f, 0f) });
-
-                // Gothic cross mullions
-                winGroup.AddChild(new MeshInstance3D { Mesh = mullionV, MaterialOverride = materials.CathedralStoneMat, Position = new Vector3(-side * 0.10f, 0f, 0f) });
-                winGroup.AddChild(new MeshInstance3D { Mesh = mullionH, MaterialOverride = materials.CathedralStoneMat, Position = new Vector3(-side * 0.10f, 1.3f, 0f) });
-                winGroup.AddChild(new MeshInstance3D { Mesh = mullionH, MaterialOverride = materials.CathedralStoneMat, Position = new Vector3(-side * 0.10f, -1.3f, 0f) });
-
-                AddChild(winGroup);
             }
         }
     }
 
-    private void BuildProceduralRoseWindow(ChessMaterialLibrary materials)
+    public override void _Process(double delta)
     {
-        var roseGroup = new Node3D { Position = new Vector3(0f, 8.8f, -19.5f) };
-        var roseOuter = new MeshInstance3D
+        _elapsed += (float)delta;
+        for (int i = 0; i < _candles.Count; i++)
         {
-            Mesh = new TorusMesh { InnerRadius = 3.96f, OuterRadius = 4.44f, Rings = 36, RingSegments = 12 },
-            MaterialOverride = materials.CathedralStoneMat,
-            Rotation = new Vector3(Mathf.Pi * 0.5f, 0f, 0f)
-        };
-        var roseGlassMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(0.388f, 0.400f, 0.945f, 0.28f),
-            EmissionEnabled = true,
-            Emission = Color.FromHtml("#6366f1"),
-            EmissionEnergyMultiplier = 1.3f,
-            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
-        };
-        var roseGlass = new MeshInstance3D
-        {
-            Mesh = ProceduralMeshBuilder.CreateDiscMesh(4.05f, 32),
-            MaterialOverride = roseGlassMat,
-            Rotation = new Vector3(Mathf.Pi * 0.5f, 0f, 0f)
-        };
-        roseGroup.AddChild(roseOuter);
-        roseGroup.AddChild(roseGlass);
-
-        var spokeMesh = new BoxMesh { Size = new Vector3(0.14f, 8.1f, 0.16f) };
-        for (int i = 0; i < 6; i++)
-        {
-            var spoke = new MeshInstance3D
-            {
-                Mesh = spokeMesh,
-                MaterialOverride = materials.CathedralStoneMat,
-                Rotation = new Vector3(0f, 0f, i * Mathf.Pi / 6f)
-            };
-            roseGroup.AddChild(spoke);
+            FloatingCandle c = _candles[i];
+            if (!IsInstanceValid(c.Node)) continue;
+            Vector3 p = c.Node.Position;
+            p.Y = c.BaseY + Mathf.Sin(_elapsed * c.Speed + c.Phase) * 0.28f;
+            c.Node.Position = p;
         }
-        AddChild(roseGroup);
     }
 
-    private void BuildEnvironmentAndLights()
+    /// <summary>
+    /// Builds the complete organized Gothic Cathedral node hierarchy and saves it
+    /// as an editable Godot scene at res://scenes/cathedral.tscn.
+    /// </summary>
+    public static Error BakeCathedralScene()
     {
+        var materials = new ChessMaterialLibrary();
+        var root = new CathedralBuilder { Name = "Cathedral" };
+
+        // 1. WorldEnvironment
         var env = new Godot.Environment
         {
             BackgroundMode = Godot.Environment.BGMode.Color,
@@ -316,117 +105,281 @@ public partial class CathedralBuilder : Node3D
             GlowIntensity = 0.35f,
             GlowBloom = 0.12f
         };
-        AddChild(new WorldEnvironment { Environment = env });
+        AddOwned(root, root, new WorldEnvironment { Name = "WorldEnvironment", Environment = env });
 
-        // Primary overhead key light
+        // 2. Lights
+        var lightsGroup = AddOwned(root, root, new Node3D { Name = "Lights" });
+
         var mainLight = new DirectionalLight3D
         {
+            Name = "MainLight",
             LightColor = Color.FromHtml("#fff4e0"),
             LightEnergy = 1.35f,
             ShadowEnabled = true,
             ShadowBias = 0.04f,
             DirectionalShadowMaxDistance = 42f
         };
-        mainLight.Position = new Vector3(6f, 18f, 8f);
         mainLight.LookAtFromPosition(new Vector3(6f, 18f, 8f), Vector3.Zero, Vector3.Up);
-        AddChild(mainLight);
+        AddOwned(root, lightsGroup, mainLight);
 
-        // Cool stained-glass rim light from North Rose Window
         var rimLight = new DirectionalLight3D
         {
+            Name = "RimLight",
             LightColor = Color.FromHtml("#93c5fd"),
             LightEnergy = 0.55f,
             ShadowEnabled = false
         };
         rimLight.LookAtFromPosition(new Vector3(-8f, 12f, -14f), Vector3.Zero, Vector3.Up);
-        AddChild(rimLight);
+        AddOwned(root, lightsGroup, rimLight);
 
-        // Warm sanctuary point light hovering gently above the chessboard
-        var boardGlow = new OmniLight3D
+        AddOwned(root, lightsGroup, new OmniLight3D
         {
+            Name = "BoardGlow",
             LightColor = Color.FromHtml("#fde68a"),
             LightEnergy = 1.1f,
             OmniRange = 22f,
             OmniAttenuation = 1.5f,
             Position = new Vector3(0f, 7.5f, 0f)
+        });
+
+        AddOwned(root, lightsGroup, new OmniLight3D
+        {
+            Name = "RoseGlow",
+            LightColor = Color.FromHtml("#818cf8"),
+            LightEnergy = 1.8f,
+            OmniRange = 16f,
+            Position = new Vector3(0f, 8.8f, -17.5f)
+        });
+
+        // 3. Editor-Only Chessboard Footprint Guide (hidden at runtime)
+        var guideMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.98f, 0.80f, 0.08f, 0.22f),
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
         };
-        AddChild(boardGlow);
-    }
-
-    private static Node3D CreateClusteredColumn(StandardMaterial3D stoneMat)
-    {
-        var group = new Node3D();
-
-        group.AddChild(new MeshInstance3D
+        AddOwned(root, root, new MeshInstance3D
         {
-            Mesh = new CylinderMesh { TopRadius = 0.95f, BottomRadius = 1.15f, Height = 0.8f, RadialSegments = 8 },
-            MaterialOverride = stoneMat,
-            Position = new Vector3(0f, 0.4f, 0f)
+            Name = "BoardGuideEditorOnly",
+            Mesh = new BoxMesh { Size = new Vector3(9.4f, 0.42f, 9.4f) },
+            MaterialOverride = guideMat,
+            Position = new Vector3(0f, -0.26f, 0f),
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
         });
 
-        group.AddChild(new MeshInstance3D
+        // 4. Architecture (Floor, Side Walls, North Wall, Framed Stained-Glass Windows)
+        var archGroup = AddOwned(root, root, new Node3D { Name = "Architecture" });
+
+        AddOwned(root, archGroup, new MeshInstance3D
         {
-            Mesh = new CylinderMesh { TopRadius = 0.6f, BottomRadius = 0.65f, Height = 10.2f, RadialSegments = 12 },
-            MaterialOverride = stoneMat,
-            Position = new Vector3(0f, 5.5f, 0f)
+            Name = "SanctuaryFloor",
+            Mesh = new CylinderMesh { TopRadius = 28f, BottomRadius = 28f, Height = 0.5f, RadialSegments = 48 },
+            MaterialOverride = materials.CathedralDarkStoneMat,
+            Position = new Vector3(0f, -0.85f, 0f)
         });
 
-        var shaftMesh = new CylinderMesh { TopRadius = 0.22f, BottomRadius = 0.24f, Height = 10.2f, RadialSegments = 8 };
-        for (int i = 0; i < 4; i++)
+        BuildWallsAndWindowsForBake(root, archGroup, materials);
+
+        // 5. Gothic Dais (Altar under chessboard)
+        Node3D? dais = InstantiateNormalizedGlb(DaisAssetPath, 11.8f, fitByWidth: true, PivotAnchor.TopCenter,
+            new Vector3(0f, -0.47f, 0f), rotY: 0f, "GothicDais");
+        if (dais != null)
         {
-            float a = i * Mathf.Pi * 0.5f;
-            group.AddChild(new MeshInstance3D
-            {
-                Mesh = shaftMesh,
-                MaterialOverride = stoneMat,
-                Position = new Vector3(Mathf.Cos(a) * 0.58f, 5.5f, Mathf.Sin(a) * 0.58f)
-            });
+            AddOwned(root, root, dais);
         }
 
-        group.AddChild(new MeshInstance3D
+        // 6. North Rose Window (facing +Z toward chessboard)
+        Node3D? rose = InstantiateNormalizedGlb(RoseWindowAssetPath, 8.8f, fitByWidth: false, PivotAnchor.Center,
+            new Vector3(0f, 8.8f, -19.5f), rotY: Mathf.Pi * 0.5f, "NorthRoseWindow");
+        if (rose != null)
         {
-            Mesh = new CylinderMesh { TopRadius = 1.1f, BottomRadius = 0.75f, Height = 0.7f, RadialSegments = 8 },
-            MaterialOverride = stoneMat,
-            Position = new Vector3(0f, 10.6f, 0f)
-        });
+            AddOwned(root, root, rose);
+        }
 
-        return group;
+        // 7. Columns (10 instances) & Arches (4 instances, omitting z=0 for unobstructed Top-Down)
+        var columnsGroup = AddOwned(root, root, new Node3D { Name = "Columns" });
+        var archesGroup = AddOwned(root, root, new Node3D { Name = "Arches" });
+
+        float[] colZPositions = { -14f, -7f, 0f, 7f, 14f };
+        const float colXOffset = 10.5f;
+        int colIdx = 1;
+        int archIdx = 1;
+
+        foreach (float zPos in colZPositions)
+        {
+            foreach (int side in new[] { -1, 1 })
+            {
+                string sideTag = side < 0 ? "West" : "East";
+                Node3D? col = InstantiateNormalizedGlb(ColumnAssetPath, 11.2f, fitByWidth: false, PivotAnchor.BottomCenter,
+                    new Vector3(side * colXOffset, -0.6f, zPos), rotY: 0f, $"Column_{colIdx:00}_{sideTag}");
+                if (col != null) AddOwned(root, columnsGroup, col);
+                colIdx++;
+            }
+
+            if (MathF.Abs(zPos) > 0.5f)
+            {
+                Node3D? arch = InstantiateNormalizedGlb(ArchAssetPath, colXOffset * 2f + 0.6f, fitByWidth: true, PivotAnchor.BottomCenter,
+                    new Vector3(0f, 9.8f, zPos), rotY: Mathf.Pi * 0.5f, $"Arch_{archIdx:00}");
+                if (arch != null) AddOwned(root, archesGroup, arch);
+                archIdx++;
+            }
+        }
+
+        // 8. 18 Floating Enchanted Candles
+        var candlesGroup = AddOwned(root, root, new Node3D { Name = "Candles" });
+        for (int i = 0; i < 18; i++)
+        {
+            float angle = (float)i / 18f * Mathf.Tau;
+            float radius = 7.2f + (i % 3) * 2.2f;
+            float baseY = 4.6f + (i % 4) * 1.15f;
+            Vector3 pos = new(Mathf.Cos(angle) * radius, baseY, Mathf.Sin(angle) * radius);
+
+            Node3D? candle = InstantiateNormalizedGlb(CandleAssetPath, 1.05f, fitByWidth: false, PivotAnchor.Center,
+                pos, rotY: -angle, $"Candle_{i + 1:00}");
+            if (candle != null) AddOwned(root, candlesGroup, candle);
+        }
+
+        var packed = new PackedScene();
+        Error packErr = packed.Pack(root);
+        if (packErr != Error.Ok)
+        {
+            GD.PrintErr($"Failed to pack cathedral scene: {packErr}");
+            root.QueueFree();
+            return packErr;
+        }
+
+        Error saveErr = ResourceSaver.Save(packed, CathedralScenePath);
+        root.QueueFree();
+        GD.Print($"Baked {CathedralScenePath}: {saveErr}");
+        return saveErr;
     }
 
-    private static Node3D CreatePointedArch(float span, float height, float thickness, StandardMaterial3D stoneMat)
+    private static T AddOwned<T>(Node owner, Node parent, T child) where T : Node
     {
-        var group = new Node3D();
-        const int segments = 14;
-        float halfSpan = span * 0.5f;
-        var ribMesh = new BoxMesh { Size = new Vector3(thickness, thickness * 1.4f, thickness) };
+        parent.AddChild(child);
+        child.Owner = owner;
+        return child;
+    }
+
+    private static Node3D? InstantiateNormalizedGlb(
+        string resPath, float targetSize, bool fitByWidth, PivotAnchor anchor,
+        Vector3 targetPos, float rotY, string nodeName)
+    {
+        if (!ResourceLoader.Exists(resPath)) return null;
+        PackedScene? packed = ResourceLoader.Load<PackedScene>(resPath);
+        if (packed == null || packed.Instantiate() is not Node3D instance) return null;
+
+        instance.Name = nodeName;
+        Aabb bounds = ModelLoader.ComputeCombinedAabb(instance);
+        float currentDim = fitByWidth ? MathF.Max(bounds.Size.X, bounds.Size.Z) : bounds.Size.Y;
+
+        float scale = currentDim > 0.0001f ? targetSize / currentDim : 1f;
+        Vector3 center = bounds.Position + bounds.Size * 0.5f;
+        float offsetY = anchor switch
+        {
+            PivotAnchor.BottomCenter => -bounds.Position.Y * scale,
+            PivotAnchor.TopCenter => -(bounds.Position.Y + bounds.Size.Y) * scale,
+            _ => -center.Y * scale
+        };
+
+        var localOffset = new Vector3(-center.X * scale, offsetY, -center.Z * scale);
+        Vector3 rotatedOffset = Basis.FromEuler(new Vector3(0f, rotY, 0f)) * localOffset;
+
+        instance.Scale = Vector3.One * scale;
+        instance.Rotation = new Vector3(0f, rotY, 0f);
+        instance.Position = targetPos + rotatedOffset;
+        return instance;
+    }
+
+    private static void BuildWallsAndWindowsForBake(Node owner, Node3D archGroup, ChessMaterialLibrary materials)
+    {
+        var wallsGroup = AddOwned(owner, archGroup, new Node3D { Name = "Walls" });
+        var windowsGroup = AddOwned(owner, archGroup, new Node3D { Name = "Windows" });
+
+        var sideWallMesh = new BoxMesh { Size = new Vector3(0.6f, 15.0f, 40.0f) };
+        var corniceMesh = new BoxMesh { Size = new Vector3(1.1f, 0.55f, 40.0f) };
+        var plinthWallMesh = new BoxMesh { Size = new Vector3(1.0f, 1.4f, 40.0f) };
 
         foreach (int side in new[] { -1, 1 })
         {
-            for (int i = 0; i <= segments; i++)
+            string tag = side < 0 ? "West" : "East";
+            AddOwned(owner, wallsGroup, new MeshInstance3D
             {
-                float t = (float)i / segments;
-                float x = side * halfSpan * (1f - t);
-                float y = Mathf.Sin(t * Mathf.Pi * 0.5f) * height;
-                group.AddChild(new MeshInstance3D
-                {
-                    Mesh = ribMesh,
-                    MaterialOverride = stoneMat,
-                    Position = new Vector3(x, y, 0f)
-                });
-            }
+                Name = $"SideWall_{tag}",
+                Mesh = sideWallMesh,
+                MaterialOverride = materials.CathedralDarkStoneMat,
+                Position = new Vector3(side * 13.1f, 6.7f, 0f)
+            });
+            AddOwned(owner, wallsGroup, new MeshInstance3D
+            {
+                Name = $"Plinth_{tag}",
+                Mesh = plinthWallMesh,
+                MaterialOverride = materials.CathedralStoneMat,
+                Position = new Vector3(side * 12.8f, 0.1f, 0f)
+            });
+            AddOwned(owner, wallsGroup, new MeshInstance3D
+            {
+                Name = $"Cornice_{tag}",
+                Mesh = corniceMesh,
+                MaterialOverride = materials.CathedralStoneMat,
+                Position = new Vector3(side * 12.75f, 13.8f, 0f)
+            });
         }
-        return group;
-    }
 
-    public override void _Process(double delta)
-    {
-        _elapsed += (float)delta;
-        for (int i = 0; i < _candles.Count; i++)
+        AddOwned(owner, wallsGroup, new MeshInstance3D
         {
-            FloatingCandle c = _candles[i];
-            Vector3 p = c.Node.Position;
-            p.Y = c.BaseY + Mathf.Sin(_elapsed * c.Speed + c.Phase) * 0.28f;
-            c.Node.Position = p;
+            Name = "NorthWall",
+            Mesh = new BoxMesh { Size = new Vector3(26.8f, 16.5f, 0.7f) },
+            MaterialOverride = materials.CathedralDarkStoneMat,
+            Position = new Vector3(0f, 7.4f, -20.3f)
+        });
+
+        var lancetMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.231f, 0.510f, 0.965f, 0.34f),
+            EmissionEnabled = true,
+            Emission = Color.FromHtml("#3b82f6"),
+            EmissionEnergyMultiplier = 1.35f,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
+        };
+        var glassMesh = new QuadMesh { Size = new Vector2(2.1f, 7.2f) };
+        var jambMesh = new BoxMesh { Size = new Vector3(0.45f, 7.7f, 0.32f) };
+        var sillMesh = new BoxMesh { Size = new Vector3(0.65f, 0.34f, 2.85f) };
+        var mullionV = new BoxMesh { Size = new Vector3(0.22f, 7.2f, 0.12f) };
+        var mullionH = new BoxMesh { Size = new Vector3(0.22f, 0.14f, 2.2f) };
+        var lintelArch = new BoxMesh { Size = new Vector3(0.55f, 0.45f, 2.75f) };
+
+        int winIdx = 1;
+        foreach (float zPos in new[] { -10.5f, -3.5f, 3.5f, 10.5f })
+        {
+            foreach (int side in new[] { -1, 1 })
+            {
+                string tag = side < 0 ? "West" : "East";
+                var winGroup = AddOwned(owner, windowsGroup, new Node3D
+                {
+                    Name = $"Window_{winIdx:00}_{tag}",
+                    Position = new Vector3(side * 12.72f, 6.0f, zPos)
+                });
+                winIdx++;
+
+                AddOwned(owner, winGroup, new MeshInstance3D
+                {
+                    Name = "Glass",
+                    Mesh = glassMesh,
+                    MaterialOverride = lancetMat,
+                    Position = new Vector3(-side * 0.05f, 0f, 0f),
+                    Rotation = new Vector3(0f, side == -1 ? Mathf.Pi * 0.5f : -Mathf.Pi * 0.5f, 0f)
+                });
+                AddOwned(owner, winGroup, new MeshInstance3D { Name = "JambLeft", Mesh = jambMesh, MaterialOverride = materials.CathedralStoneMat, Position = new Vector3(-side * 0.08f, 0f, -1.15f) });
+                AddOwned(owner, winGroup, new MeshInstance3D { Name = "JambRight", Mesh = jambMesh, MaterialOverride = materials.CathedralStoneMat, Position = new Vector3(-side * 0.08f, 0f,  1.15f) });
+                AddOwned(owner, winGroup, new MeshInstance3D { Name = "Sill", Mesh = sillMesh, MaterialOverride = materials.CathedralStoneMat, Position = new Vector3(-side * 0.12f, -3.72f, 0f) });
+                AddOwned(owner, winGroup, new MeshInstance3D { Name = "Lintel", Mesh = lintelArch, MaterialOverride = materials.CathedralStoneMat, Position = new Vector3(-side * 0.10f, 3.72f, 0f) });
+                AddOwned(owner, winGroup, new MeshInstance3D { Name = "MullionV", Mesh = mullionV, MaterialOverride = materials.CathedralStoneMat, Position = new Vector3(-side * 0.10f, 0f, 0f) });
+                AddOwned(owner, winGroup, new MeshInstance3D { Name = "MullionH1", Mesh = mullionH, MaterialOverride = materials.CathedralStoneMat, Position = new Vector3(-side * 0.10f, 1.3f, 0f) });
+                AddOwned(owner, winGroup, new MeshInstance3D { Name = "MullionH2", Mesh = mullionH, MaterialOverride = materials.CathedralStoneMat, Position = new Vector3(-side * 0.10f, -1.3f, 0f) });
+            }
         }
     }
 }
