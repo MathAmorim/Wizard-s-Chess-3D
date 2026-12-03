@@ -154,6 +154,10 @@ public partial class GameController : Node3D
         {
             string name = _cameraCtrl.CyclePreset(PlayerControlsBlackOnly());
             _hud.SetCameraLabel(name);
+            if (_cameraCtrl.IsFreeCam)
+            {
+                _hud.ShowToast("Câmera Livre: Setas = Mover • Espaço = Subir • Shift = Descer • Mouse = Olhar");
+            }
             _audio.PlaySelect();
         };
         _hud.ResetRequested += () =>
@@ -1129,6 +1133,8 @@ public partial class GameController : Node3D
     {
         float dt = MathF.Min((float)delta, 0.1f);
         _elapsed += dt;
+
+        _cameraCtrl.UpdateFreeMovement(dt, allowInput: !_hud.IsPauseMenuOpen && !_hud.IsGameOverOverlayOpen);
 
         if (_activeAnim != null)
         {

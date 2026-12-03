@@ -200,7 +200,7 @@ public partial class HudController : CanvasLayer
         brandIcon.AddThemeColorOverride("font_color", Color.FromHtml("#fcd34d"));
         leftBox.AddChild(brandIcon);
 
-        var titleCol = new VBoxContainer();
+        var titleCol = new VBoxContainer { CustomMinimumSize = new Vector2(295f, 0f) };
         titleCol.AddThemeConstantOverride("separation", 2);
         leftBox.AddChild(titleCol);
 
@@ -240,7 +240,12 @@ public partial class HudController : CanvasLayer
 
         _turnDot = new ColorRect { CustomMinimumSize = new Vector2(10, 10), Color = Colors.White };
         statusRow.AddChild(_turnDot);
-        _statusLabel = new Label { Text = "Vez do Mármore (Sua Vez)" };
+        _statusLabel = new Label
+        {
+            Text = "Vez do Mármore (Sua Vez)",
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
+        };
         _statusLabel.AddThemeFontSizeOverride("font_size", 13);
         _statusLabel.AddThemeColorOverride("font_color", Color.FromHtml("#e7e5e4"));
         statusRow.AddChild(_statusLabel);
@@ -275,7 +280,12 @@ public partial class HudController : CanvasLayer
         _capturedByBlackLabel.TooltipText = "Peças de Mármore despedaçadas pelas Pretas";
         teleRow.AddChild(_capturedByBlackLabel);
 
-        _telemetryLabel = new Label { Text = "IA: d=3+Q • 0 nós • 0.0" };
+        _telemetryLabel = new Label
+        {
+            Text = "IA: d=3+Q • 0 nós • 0.0",
+            CustomMinimumSize = new Vector2(205f, 0f),
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
         _telemetryLabel.AddThemeFontSizeOverride("font_size", 12);
         _telemetryLabel.AddThemeColorOverride("font_color", Color.FromHtml("#fde68a"));
         teleRow.AddChild(_telemetryLabel);
