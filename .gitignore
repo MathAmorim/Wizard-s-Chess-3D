@@ -1,0 +1,34 @@
+# Godot 4
+.godot/
+.mono/
+.todo/
+
+# Godot engine binaries in project root
+Godot*.exe
+Godot*.exe.zip
+GodotSharp/
+
+# .NET / C# build outputs
+bin/
+obj/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# IDE & Editor files
+.vs/
+.vscode/
+.idea/
+*.swp
+*~
+
+# Test & Coverage results
+TestResults/
+coverage/
+
+# OS generated files
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+.DS_Store

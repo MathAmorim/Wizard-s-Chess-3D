@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="WizardsChess.csproj" />
+  <Project Path="tests/WizardsChess.Tests.csproj" />
+</Solution>
