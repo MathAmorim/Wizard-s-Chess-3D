@@ -6,6 +6,13 @@ using WizardsChess.Core;
 
 namespace WizardsChess.UI;
 
+public enum DisplayScreenMode
+{
+    Windowed,
+    BorderlessFullscreen,
+    ExclusiveFullscreen
+}
+
 public partial class HudController : CanvasLayer
 {
     public event Action<PieceColor>? SideControllerToggled;
@@ -15,6 +22,7 @@ public partial class HudController : CanvasLayer
     public event Action? SoundToggled;
     public event Action? ResetRequested;
     public event Action? QuitRequested;
+    public event Action<DisplayScreenMode>? DisplayModeChanged;
     public event Action? CopyPgnRequested;
     public event Action<string, string>? MoveLogHovered;
     public event Action? MoveLogHoverExited;
@@ -58,6 +66,9 @@ public partial class HudController : CanvasLayer
 
     // ESC Pause Menu
     private Control _escMenuOverlay = null!;
+    private Button _btnModeWindowed = null!;
+    private Button _btnModeBorderless = null!;
+    private Button _btnModeFullscreen = null!;
     public bool IsPauseMenuOpen => _escMenuOverlay != null && _escMenuOverlay.Visible;
 
     private bool _logPanelVisible = true;
@@ -463,7 +474,7 @@ public partial class HudController : CanvasLayer
 
         var card = new PanelContainer
         {
-            CustomMinimumSize = new Vector2(320f, 0f)
+            CustomMinimumSize = new Vector2(370f, 0f)
         };
         card.AddThemeStyleboxOverride("panel", MakeGlassStyle(24, new Color(0.10f, 0.10f, 0.14f, 0.96f), Color.FromHtml("#fbbf24")));
         center.AddChild(card);
@@ -496,6 +507,36 @@ public partial class HudController : CanvasLayer
         subtitle.AddThemeFontSizeOverride("font_size", 12);
         subtitle.AddThemeColorOverride("font_color", Color.FromHtml("#a8a29e"));
         vbox.AddChild(subtitle);
+
+        vbox.AddChild(new HSeparator());
+
+        var modeLbl = new Label
+        {
+            Text = "Modo de Exibição (F11)",
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        modeLbl.AddThemeFontSizeOverride("font_size", 11);
+        modeLbl.AddThemeColorOverride("font_color", Color.FromHtml("#a8a29e"));
+        vbox.AddChild(modeLbl);
+
+        var modeRow = new HBoxContainer();
+        modeRow.AddThemeConstantOverride("separation", 6);
+        vbox.AddChild(modeRow);
+
+        _btnModeWindowed = MakePillButton("Janela", "Modo janela com minimizar, maximizar e fechar");
+        _btnModeWindowed.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        _btnModeWindowed.Pressed += () => DisplayModeChanged?.Invoke(DisplayScreenMode.Windowed);
+        modeRow.AddChild(_btnModeWindowed);
+
+        _btnModeBorderless = MakePillButton("Sem Bordas", "Tela cheia sem bordas");
+        _btnModeBorderless.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        _btnModeBorderless.Pressed += () => DisplayModeChanged?.Invoke(DisplayScreenMode.BorderlessFullscreen);
+        modeRow.AddChild(_btnModeBorderless);
+
+        _btnModeFullscreen = MakePillButton("Tela Cheia", "Tela cheia exclusiva");
+        _btnModeFullscreen.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        _btnModeFullscreen.Pressed += () => DisplayModeChanged?.Invoke(DisplayScreenMode.ExclusiveFullscreen);
+        modeRow.AddChild(_btnModeFullscreen);
 
         vbox.AddChild(new HSeparator());
 
@@ -537,6 +578,14 @@ public partial class HudController : CanvasLayer
     public void SetPauseMenuVisible(bool visible)
     {
         if (_escMenuOverlay != null) _escMenuOverlay.Visible = visible;
+    }
+
+    public void SetDisplayModeHighlight(DisplayScreenMode mode)
+    {
+        if (_btnModeWindowed == null) return;
+        StyleActiveButton(_btnModeWindowed, mode == DisplayScreenMode.Windowed, false);
+        StyleActiveButton(_btnModeBorderless, mode == DisplayScreenMode.BorderlessFullscreen, false);
+        StyleActiveButton(_btnModeFullscreen, mode == DisplayScreenMode.ExclusiveFullscreen, false);
     }
 
     private void ToggleLogPanel()

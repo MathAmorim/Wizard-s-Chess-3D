@@ -41,6 +41,7 @@ public partial class GameController : Node3D
     private int _gameSessionId;
     private int _capturedWhiteCount;
     private int _capturedBlackCount;
+    private DisplayScreenMode _displayMode = DisplayScreenMode.Windowed;
 
     private string? _selectedSquare;
     private List<ChessMove> _validMoves = new();
@@ -116,6 +117,7 @@ public partial class GameController : Node3D
 
         _positionHistory.Add(_board.GetPositionKey());
         SyncPiecesWithBoard();
+        ApplyDisplayMode(DisplayScreenMode.Windowed, showFeedback: false);
         _hud.SetCameraLabel(_cameraCtrl.CurrentPresetName);
         _hud.SetSoundEnabled(_audio.Enabled);
         _hud.RenderMoveLog(_moveLog, ChessEvaluators.DetectGamePhase(_board, _moveLog.Count));
@@ -154,6 +156,11 @@ public partial class GameController : Node3D
         {
             CancelAi();
             GetTree().Quit();
+        };
+        _hud.DisplayModeChanged += (mode) =>
+        {
+            ApplyDisplayMode(mode, showFeedback: true);
+            _audio.PlaySelect();
         };
         _hud.CopyPgnRequested += () =>
         {
@@ -562,6 +569,61 @@ public partial class GameController : Node3D
         }
     }
 
+    private void ApplyDisplayMode(DisplayScreenMode mode, bool showFeedback)
+    {
+        _displayMode = mode;
+        _hud.SetDisplayModeHighlight(mode);
+
+        if (DisplayServer.GetName() != "headless")
+        {
+            switch (mode)
+            {
+                case DisplayScreenMode.Windowed:
+                    DisplayServer.WindowSetMode(DisplayServer.WindowMode.Windowed);
+                    DisplayServer.WindowSetFlag(DisplayServer.WindowFlags.Borderless, false);
+                    DisplayServer.WindowSetFlag(DisplayServer.WindowFlags.ResizeDisabled, false);
+
+                    int screen = DisplayServer.WindowGetCurrentScreen();
+                    Rect2I usable = DisplayServer.ScreenGetUsableRect(screen);
+                    if (usable.Size.X > 0 && usable.Size.Y > 0)
+                    {
+                        int maxW = Math.Max(640, usable.Size.X - 60);
+                        int maxH = Math.Max(480, usable.Size.Y - 80);
+                        int w = Math.Min(1280, maxW);
+                        int h = Math.Min(720, maxH);
+                        var targetSize = new Vector2I(w, h);
+                        DisplayServer.WindowSetSize(targetSize);
+
+                        int posX = usable.Position.X + (usable.Size.X - w) / 2;
+                        int posY = Math.Max(usable.Position.Y + 32, usable.Position.Y + (usable.Size.Y - h) / 2);
+                        DisplayServer.WindowSetPosition(new Vector2I(posX, posY));
+                    }
+                    break;
+
+                case DisplayScreenMode.BorderlessFullscreen:
+                    DisplayServer.WindowSetFlag(DisplayServer.WindowFlags.Borderless, true);
+                    DisplayServer.WindowSetMode(DisplayServer.WindowMode.Fullscreen);
+                    break;
+
+                case DisplayScreenMode.ExclusiveFullscreen:
+                    DisplayServer.WindowSetFlag(DisplayServer.WindowFlags.Borderless, false);
+                    DisplayServer.WindowSetMode(DisplayServer.WindowMode.ExclusiveFullscreen);
+                    break;
+            }
+        }
+
+        if (showFeedback)
+        {
+            string label = mode switch
+            {
+                DisplayScreenMode.Windowed => "Modo de Exibição: Janela",
+                DisplayScreenMode.BorderlessFullscreen => "Modo de Exibição: Tela Cheia sem Bordas",
+                _ => "Modo de Exibição: Tela Cheia"
+            };
+            _hud.ShowToast(label);
+        }
+    }
+
     private void UpdateHudStatus()
     {
         _hud.UpdateStatus(
@@ -584,6 +646,19 @@ public partial class GameController : Node3D
     {
         if (@event is InputEventKey keyEvent && keyEvent.Pressed && !keyEvent.Echo)
         {
+            if (keyEvent.Keycode == Key.F11)
+            {
+                DisplayScreenMode next = _displayMode switch
+                {
+                    DisplayScreenMode.Windowed => DisplayScreenMode.BorderlessFullscreen,
+                    DisplayScreenMode.BorderlessFullscreen => DisplayScreenMode.ExclusiveFullscreen,
+                    _ => DisplayScreenMode.Windowed
+                };
+                ApplyDisplayMode(next, showFeedback: true);
+                _audio.PlaySelect();
+                GetViewport().SetInputAsHandled();
+                return;
+            }
             if (keyEvent.Keycode == Key.Escape)
             {
                 _hud.TogglePauseMenu();
