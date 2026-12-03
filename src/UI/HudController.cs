@@ -23,11 +23,15 @@ public partial class HudController : CanvasLayer
     public event Action? ResetRequested;
     public event Action? QuitRequested;
     public event Action<DisplayScreenMode>? DisplayModeChanged;
+    public event Action<float>? MasterVolumeChanged;
+    public event Action<float>? AmbientVolumeChanged;
+    public event Action<float>? SfxVolumeChanged;
     public event Action? CopyPgnRequested;
     public event Action<string, string>? MoveLogHovered;
     public event Action? MoveLogHoverExited;
     public event Action<string, string>? MoveLogClicked;
 
+    // Top Bar
     private Label _playerSideLabel = null!;
     private ColorRect _playerSideDot = null!;
     private ColorRect _turnDot = null!;
@@ -38,17 +42,18 @@ public partial class HudController : CanvasLayer
 
     private Button _btnCtrlWhite = null!;
     private Button _btnCtrlBlack = null!;
-    private HBoxContainer _difficultyGroup = null!;
-    private Button _btnDiffEasy = null!;
-    private Button _btnDiffMedium = null!;
-    private Button _btnDiffMaster = null!;
     private Button _btnUndo = null!;
     private Button _btnLogToggle = null!;
     private Button _btnCamera = null!;
     private Button _btnSound = null!;
-    private Button _btnReset = null!;
 
-    // Move Log Card
+    // FPS Counter & Bottom Hint
+    private PanelContainer _fpsPanel = null!;
+    private Label _fpsLabel = null!;
+    private PanelContainer _hintPanel = null!;
+    private float _fpsAccum;
+
+    // Move Log Card (incremental append for zero hitching)
     private PanelContainer _moveLogPanel = null!;
     private Button _btnCopyPgn = null!;
     private Button _btnLogCollapse = null!;
@@ -57,6 +62,10 @@ public partial class HudController : CanvasLayer
     private VBoxContainer _moveLogBody = null!;
     private Label _lastMoveSummary = null!;
     private Label _gamePhaseBadge = null!;
+    private int _renderedMoveCount;
+    private HBoxContainer? _lastTurnRow;
+    private Control? _lastRowPlaceholder;
+    private Button? _lastLatestButton;
 
     // Toast
     private PanelContainer _toastPanel = null!;
@@ -64,12 +73,39 @@ public partial class HudController : CanvasLayer
     private float _toastTimer;
     private float _pgnResetTimer;
 
-    // ESC Pause Menu
-    private Control _escMenuOverlay = null!;
+    // ESC Overlay: Pause Menu & 3-Tab Settings
+    private Control _escOverlay = null!;
+    private PanelContainer _pauseMenuCard = null!;
+    private PanelContainer _settingsCard = null!;
+    private Button _tabBtnScreen = null!;
+    private Button _tabBtnGame = null!;
+    private Button _tabBtnAudio = null!;
+    private Control _tabContentScreen = null!;
+    private Control _tabContentGame = null!;
+    private Control _tabContentAudio = null!;
+
+    // Settings -> Screen
     private Button _btnModeWindowed = null!;
     private Button _btnModeBorderless = null!;
     private Button _btnModeFullscreen = null!;
-    public bool IsPauseMenuOpen => _escMenuOverlay != null && _escMenuOverlay.Visible;
+    private CheckButton _chkShowFps = null!;
+    private CheckButton _chkShowHints = null!;
+
+    // Settings -> Game
+    private Button _btnDiffEasy = null!;
+    private Button _btnDiffMedium = null!;
+    private Button _btnDiffMaster = null!;
+    private Label _diffDescriptionLabel = null!;
+
+    // Settings -> Audio
+    private HSlider _sliderMaster = null!;
+    private Label _lblMasterPct = null!;
+    private HSlider _sliderAmbient = null!;
+    private Label _lblAmbientPct = null!;
+    private HSlider _sliderSfx = null!;
+    private Label _lblSfxPct = null!;
+
+    public bool IsPauseMenuOpen => _escOverlay != null && _escOverlay.Visible;
 
     private bool _logPanelVisible = true;
     private bool _logCollapsed;
@@ -91,36 +127,37 @@ public partial class HudController : CanvasLayer
         AddChild(root);
 
         BuildTopBar(root);
+        BuildFpsCounter(root);
         BuildMoveLogCard(root);
         BuildToast(root);
         BuildBottomHint(root);
-        BuildEscMenu(root);
+        BuildEscAndSettings(root);
     }
 
     private void BuildTopBar(Control root)
     {
         var topBar = new PanelContainer { Name = "TopBar" };
-        topBar.AddThemeStyleboxOverride("panel", MakeGlassStyle(26, new Color(0.094f, 0.094f, 0.125f, 0.82f)));
-        topBar.AnchorLeft = 0.02f;
-        topBar.AnchorRight = 0.98f;
+        topBar.AddThemeStyleboxOverride("panel", MakeGlassStyle(24, new Color(0.094f, 0.094f, 0.125f, 0.86f)));
+        topBar.AnchorLeft = 0.015f;
+        topBar.AnchorRight = 0.985f;
         topBar.AnchorTop = 0f;
         topBar.AnchorBottom = 0f;
-        topBar.OffsetTop = 14f;
-        topBar.OffsetBottom = 74f;
+        topBar.OffsetTop = 10f;
+        topBar.OffsetBottom = 72f;
         root.AddChild(topBar);
 
         var margin = new MarginContainer();
-        margin.AddThemeConstantOverride("margin_left", 18);
-        margin.AddThemeConstantOverride("margin_right", 18);
-        margin.AddThemeConstantOverride("margin_top", 8);
-        margin.AddThemeConstantOverride("margin_bottom", 8);
+        margin.AddThemeConstantOverride("margin_left", 16);
+        margin.AddThemeConstantOverride("margin_right", 16);
+        margin.AddThemeConstantOverride("margin_top", 6);
+        margin.AddThemeConstantOverride("margin_bottom", 6);
         topBar.AddChild(margin);
 
         var row = new HBoxContainer();
-        row.AddThemeConstantOverride("separation", 12);
+        row.AddThemeConstantOverride("separation", 10);
         margin.AddChild(row);
 
-        // Left: Brand + Side + Turn status
+        // Left: Brand + Side + Turn Status
         var leftBox = new HBoxContainer();
         leftBox.AddThemeConstantOverride("separation", 10);
         row.AddChild(leftBox);
@@ -130,7 +167,7 @@ public partial class HudController : CanvasLayer
             Text = "♜",
             VerticalAlignment = VerticalAlignment.Center
         };
-        brandIcon.AddThemeFontSizeOverride("font_size", 24);
+        brandIcon.AddThemeFontSizeOverride("font_size", 26);
         brandIcon.AddThemeColorOverride("font_color", Color.FromHtml("#fcd34d"));
         leftBox.AddChild(brandIcon);
 
@@ -148,7 +185,7 @@ public partial class HudController : CanvasLayer
         titleRow.AddChild(titleLbl);
 
         var sideBadge = new PanelContainer();
-        sideBadge.AddThemeStyleboxOverride("panel", MakeGlassStyle(12, new Color(1f, 1f, 1f, 0.07f)));
+        sideBadge.AddThemeStyleboxOverride("panel", MakeGlassStyle(12, new Color(1f, 1f, 1f, 0.08f)));
         titleRow.AddChild(sideBadge);
 
         var sideBadgeRow = new HBoxContainer();
@@ -161,11 +198,11 @@ public partial class HudController : CanvasLayer
         sideMargin.AddChild(sideBadgeRow);
         sideBadge.AddChild(sideMargin);
 
-        _playerSideDot = new ColorRect { CustomMinimumSize = new Vector2(9, 9), Color = Colors.White };
+        _playerSideDot = new ColorRect { CustomMinimumSize = new Vector2(10, 10), Color = Colors.White };
         sideBadgeRow.AddChild(_playerSideDot);
         _playerSideLabel = new Label { Text = "Você: Mármore" };
-        _playerSideLabel.AddThemeFontSizeOverride("font_size", 11);
-        _playerSideLabel.AddThemeColorOverride("font_color", Color.FromHtml("#d6d3d1"));
+        _playerSideLabel.AddThemeFontSizeOverride("font_size", 12);
+        _playerSideLabel.AddThemeColorOverride("font_color", Color.FromHtml("#e7e5e4"));
         sideBadgeRow.AddChild(_playerSideLabel);
 
         var statusRow = new HBoxContainer();
@@ -175,16 +212,15 @@ public partial class HudController : CanvasLayer
         _turnDot = new ColorRect { CustomMinimumSize = new Vector2(10, 10), Color = Colors.White };
         statusRow.AddChild(_turnDot);
         _statusLabel = new Label { Text = "Vez do Mármore (Sua Vez)" };
-        _statusLabel.AddThemeFontSizeOverride("font_size", 12);
-        _statusLabel.AddThemeColorOverride("font_color", Color.FromHtml("#d6d3d1"));
+        _statusLabel.AddThemeFontSizeOverride("font_size", 13);
+        _statusLabel.AddThemeColorOverride("font_color", Color.FromHtml("#e7e5e4"));
         statusRow.AddChild(_statusLabel);
 
-        // Center: Shattered Tally & Telemetry
-        var centerSpacer1 = new Control { SizeFlagsHorizontal = Control.SizeFlags.Expand };
-        row.AddChild(centerSpacer1);
+        // Center: Shattered Tally & AI Telemetry
+        row.AddChild(new Control { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill });
 
         var telemetryPill = new PanelContainer();
-        telemetryPill.AddThemeStyleboxOverride("panel", MakeGlassStyle(16, new Color(0f, 0f, 0f, 0.35f)));
+        telemetryPill.AddThemeStyleboxOverride("panel", MakeGlassStyle(16, new Color(0f, 0f, 0f, 0.38f)));
         row.AddChild(telemetryPill);
 
         var teleMargin = new MarginContainer();
@@ -199,58 +235,41 @@ public partial class HudController : CanvasLayer
         teleMargin.AddChild(teleRow);
 
         _capturedByWhiteLabel = new Label { Text = "⚪ 0" };
-        _capturedByWhiteLabel.AddThemeFontSizeOverride("font_size", 12);
+        _capturedByWhiteLabel.AddThemeFontSizeOverride("font_size", 13);
         _capturedByWhiteLabel.AddThemeColorOverride("font_color", Color.FromHtml("#fde68a"));
         _capturedByWhiteLabel.TooltipText = "Peças de Obsidiana despedaçadas pelas Brancas";
         teleRow.AddChild(_capturedByWhiteLabel);
 
         _capturedByBlackLabel = new Label { Text = "🟣 0" };
-        _capturedByBlackLabel.AddThemeFontSizeOverride("font_size", 12);
+        _capturedByBlackLabel.AddThemeFontSizeOverride("font_size", 13);
         _capturedByBlackLabel.AddThemeColorOverride("font_color", Color.FromHtml("#d8b4fe"));
         _capturedByBlackLabel.TooltipText = "Peças de Mármore despedaçadas pelas Pretas";
         teleRow.AddChild(_capturedByBlackLabel);
 
         _telemetryLabel = new Label { Text = "IA: d=3+Q • 0 nós • 0.0" };
-        _telemetryLabel.AddThemeFontSizeOverride("font_size", 11);
+        _telemetryLabel.AddThemeFontSizeOverride("font_size", 12);
         _telemetryLabel.AddThemeColorOverride("font_color", Color.FromHtml("#fde68a"));
         teleRow.AddChild(_telemetryLabel);
 
-        var centerSpacer2 = new Control { SizeFlagsHorizontal = Control.SizeFlags.Expand };
-        row.AddChild(centerSpacer2);
+        row.AddChild(new Control { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill });
 
-        // Right: Side Controllers, Difficulty, Undo, Log, Camera, Sound, Reset
+        // Right: Side Controllers, Undo, Log, Camera, Sound (Difficulty & Reset moved to ESC menu)
         var controlsRow = new HBoxContainer();
         controlsRow.AddThemeConstantOverride("separation", 6);
         row.AddChild(controlsRow);
 
-        // Side controllers pill
         _btnCtrlWhite = MakePillButton("⚪ Você", "Alternar controle das Brancas (Mármore) entre Você e IA");
         _btnCtrlWhite.Pressed += () => SideControllerToggled?.Invoke(PieceColor.White);
         controlsRow.AddChild(_btnCtrlWhite);
 
         var vsLbl = new Label { Text = "vs", VerticalAlignment = VerticalAlignment.Center };
-        vsLbl.AddThemeFontSizeOverride("font_size", 11);
-        vsLbl.AddThemeColorOverride("font_color", new Color(1f, 1f, 1f, 0.35f));
+        vsLbl.AddThemeFontSizeOverride("font_size", 12);
+        vsLbl.AddThemeColorOverride("font_color", new Color(1f, 1f, 1f, 0.4f));
         controlsRow.AddChild(vsLbl);
 
         _btnCtrlBlack = MakePillButton("🟣 IA", "Alternar controle das Pretas (Obsidiana) entre Você e IA");
         _btnCtrlBlack.Pressed += () => SideControllerToggled?.Invoke(PieceColor.Black);
         controlsRow.AddChild(_btnCtrlBlack);
-
-        // Difficulty group
-        _difficultyGroup = new HBoxContainer();
-        _difficultyGroup.AddThemeConstantOverride("separation", 3);
-        controlsRow.AddChild(_difficultyGroup);
-
-        _btnDiffEasy = MakePillButton("Fácil", "Profundidade 1 (Jogo Casual)");
-        _btnDiffMedium = MakePillButton("Médio", "Profundidade 3 + Quiescência (Negamax Alfa-Beta)");
-        _btnDiffMaster = MakePillButton("Mestre", "Profundidade 4 + Quiescência + Anti-Repetição");
-        _btnDiffEasy.Pressed += () => DifficultyChanged?.Invoke(AiDifficulty.Easy);
-        _btnDiffMedium.Pressed += () => DifficultyChanged?.Invoke(AiDifficulty.Medium);
-        _btnDiffMaster.Pressed += () => DifficultyChanged?.Invoke(AiDifficulty.Master);
-        _difficultyGroup.AddChild(_btnDiffEasy);
-        _difficultyGroup.AddChild(_btnDiffMedium);
-        _difficultyGroup.AddChild(_btnDiffMaster);
 
         _btnUndo = MakePillButton("↶ Voltar", "Voltar lance (Ctrl+Z)");
         _btnUndo.Pressed += () => UndoRequested?.Invoke();
@@ -264,27 +283,51 @@ public partial class HudController : CanvasLayer
         _btnCamera.Pressed += () => CameraCycleRequested?.Invoke();
         controlsRow.AddChild(_btnCamera);
 
-        _btnSound = MakePillButton("🔊", "Ativar / Silenciar áudio de catedral");
+        _btnSound = MakePillButton("🔊", "Ativar / Silenciar áudio geral");
         _btnSound.Pressed += () => SoundToggled?.Invoke();
         controlsRow.AddChild(_btnSound);
+    }
 
-        _btnReset = MakePillButton("↻ Reset", "Reiniciar partida e reconstruir peças", accentAmber: true);
-        _btnReset.Pressed += () => ResetRequested?.Invoke();
-        controlsRow.AddChild(_btnReset);
+    private void BuildFpsCounter(Control root)
+    {
+        _fpsPanel = new PanelContainer
+        {
+            Name = "FpsPanel",
+            Visible = false,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        _fpsPanel.AddThemeStyleboxOverride("panel", MakeGlassStyle(12, new Color(0.08f, 0.08f, 0.12f, 0.82f), new Color(0.22f, 0.74f, 0.97f, 0.45f)));
+        _fpsPanel.AnchorLeft = 0f;
+        _fpsPanel.AnchorTop = 0f;
+        _fpsPanel.OffsetLeft = 20f;
+        _fpsPanel.OffsetTop = 82f;
+        _fpsPanel.OffsetRight = 118f;
+        _fpsPanel.OffsetBottom = 114f;
+        root.AddChild(_fpsPanel);
+
+        _fpsLabel = new Label
+        {
+            Text = "60 FPS",
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        _fpsLabel.AddThemeFontSizeOverride("font_size", 13);
+        _fpsLabel.AddThemeColorOverride("font_color", Color.FromHtml("#7dd3fc"));
+        _fpsPanel.AddChild(_fpsLabel);
     }
 
     private void BuildMoveLogCard(Control root)
     {
         _moveLogPanel = new PanelContainer { Name = "MoveLogPanel" };
-        _moveLogPanel.AddThemeStyleboxOverride("panel", MakeGlassStyle(20, new Color(0.094f, 0.094f, 0.125f, 0.84f)));
+        _moveLogPanel.AddThemeStyleboxOverride("panel", MakeGlassStyle(18, new Color(0.094f, 0.094f, 0.125f, 0.86f)));
         _moveLogPanel.AnchorLeft = 1f;
         _moveLogPanel.AnchorRight = 1f;
         _moveLogPanel.AnchorTop = 0f;
-        _moveLogPanel.AnchorBottom = 0f;
-        _moveLogPanel.OffsetLeft = -345f;
-        _moveLogPanel.OffsetRight = -22f;
-        _moveLogPanel.OffsetTop = 92f;
-        _moveLogPanel.OffsetBottom = 640f;
+        _moveLogPanel.AnchorBottom = 1f;
+        _moveLogPanel.OffsetLeft = -336f;
+        _moveLogPanel.OffsetRight = -18f;
+        _moveLogPanel.OffsetTop = 82f;
+        _moveLogPanel.OffsetBottom = -62f;
         root.AddChild(_moveLogPanel);
 
         var cardVBox = new VBoxContainer
@@ -300,7 +343,7 @@ public partial class HudController : CanvasLayer
         headerMargin.AddThemeConstantOverride("margin_left", 14);
         headerMargin.AddThemeConstantOverride("margin_right", 14);
         headerMargin.AddThemeConstantOverride("margin_top", 10);
-        headerMargin.AddThemeConstantOverride("margin_bottom", 10);
+        headerMargin.AddThemeConstantOverride("margin_bottom", 8);
         cardVBox.AddChild(headerMargin);
 
         var headerRow = new HBoxContainer();
@@ -309,12 +352,12 @@ public partial class HudController : CanvasLayer
 
         var titleCol = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         var hTitle = new Label { Text = "HISTÓRICO DE LANCES" };
-        hTitle.AddThemeFontSizeOverride("font_size", 13);
+        hTitle.AddThemeFontSizeOverride("font_size", 14);
         hTitle.AddThemeColorOverride("font_color", Color.FromHtml("#f5f5f4"));
         titleCol.AddChild(hTitle);
 
         var hSub = new Label { Text = "Passe o mouse para destacar no 3D" };
-        hSub.AddThemeFontSizeOverride("font_size", 10);
+        hSub.AddThemeFontSizeOverride("font_size", 11);
         hSub.AddThemeColorOverride("font_color", Color.FromHtml("#a8a29e"));
         titleCol.AddChild(hSub);
         headerRow.AddChild(titleCol);
@@ -342,12 +385,12 @@ public partial class HudController : CanvasLayer
         colMargin.AddChild(_logColumnsHeader);
         cardVBox.AddChild(colMargin);
 
-        var cNum = new Label { Text = "#", CustomMinimumSize = new Vector2(36, 0) };
+        var cNum = new Label { Text = "#", CustomMinimumSize = new Vector2(32, 0) };
         var cWhite = new Label { Text = "⚪ MÁRMORE", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         var cBlack = new Label { Text = "🟣 OBSIDIANA", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         foreach (Label l in new[] { cNum, cWhite, cBlack })
         {
-            l.AddThemeFontSizeOverride("font_size", 10);
+            l.AddThemeFontSizeOverride("font_size", 11);
             l.AddThemeColorOverride("font_color", Color.FromHtml("#a8a29e"));
             _logColumnsHeader.AddChild(l);
         }
@@ -373,7 +416,7 @@ public partial class HudController : CanvasLayer
         _moveLogScroll.AddChild(bodyMargin);
 
         _moveLogBody = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-        _moveLogBody.AddThemeConstantOverride("separation", 4);
+        _moveLogBody.AddThemeConstantOverride("separation", 5);
         bodyMargin.AddChild(_moveLogBody);
 
         // Footer
@@ -393,12 +436,12 @@ public partial class HudController : CanvasLayer
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
             TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
         };
-        _lastMoveSummary.AddThemeFontSizeOverride("font_size", 11);
+        _lastMoveSummary.AddThemeFontSizeOverride("font_size", 12);
         _lastMoveSummary.AddThemeColorOverride("font_color", Color.FromHtml("#fde68a"));
         footerRow.AddChild(_lastMoveSummary);
 
         _gamePhaseBadge = new Label { Text = "Abertura" };
-        _gamePhaseBadge.AddThemeFontSizeOverride("font_size", 10);
+        _gamePhaseBadge.AddThemeFontSizeOverride("font_size", 11);
         _gamePhaseBadge.AddThemeColorOverride("font_color", Color.FromHtml("#d6d3d1"));
         footerRow.AddChild(_gamePhaseBadge);
     }
@@ -410,15 +453,15 @@ public partial class HudController : CanvasLayer
             Visible = false,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
-        _toastPanel.AddThemeStyleboxOverride("panel", MakeGlassStyle(20, new Color(0.12f, 0.11f, 0.16f, 0.92f), Color.FromHtml("#fbbf24")));
+        _toastPanel.AddThemeStyleboxOverride("panel", MakeGlassStyle(20, new Color(0.12f, 0.11f, 0.16f, 0.94f), Color.FromHtml("#fbbf24")));
         _toastPanel.AnchorLeft = 0.5f;
         _toastPanel.AnchorRight = 0.5f;
         _toastPanel.AnchorTop = 0f;
         _toastPanel.AnchorBottom = 0f;
-        _toastPanel.OffsetLeft = -240f;
-        _toastPanel.OffsetRight = 240f;
-        _toastPanel.OffsetTop = 90f;
-        _toastPanel.OffsetBottom = 128f;
+        _toastPanel.OffsetLeft = -260f;
+        _toastPanel.OffsetRight = 260f;
+        _toastPanel.OffsetTop = 82f;
+        _toastPanel.OffsetBottom = 122f;
         root.AddChild(_toastPanel);
 
         _toastLabel = new Label
@@ -426,24 +469,24 @@ public partial class HudController : CanvasLayer
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
-        _toastLabel.AddThemeFontSizeOverride("font_size", 13);
+        _toastLabel.AddThemeFontSizeOverride("font_size", 14);
         _toastLabel.AddThemeColorOverride("font_color", Color.FromHtml("#fef3c7"));
         _toastPanel.AddChild(_toastLabel);
     }
 
     private void BuildBottomHint(Control root)
     {
-        var hintPanel = new PanelContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
-        hintPanel.AddThemeStyleboxOverride("panel", MakeGlassStyle(18, new Color(0.094f, 0.094f, 0.125f, 0.72f)));
-        hintPanel.AnchorLeft = 0.5f;
-        hintPanel.AnchorRight = 0.5f;
-        hintPanel.AnchorTop = 1f;
-        hintPanel.AnchorBottom = 1f;
-        hintPanel.OffsetLeft = -330f;
-        hintPanel.OffsetRight = 330f;
-        hintPanel.OffsetTop = -44f;
-        hintPanel.OffsetBottom = -14f;
-        root.AddChild(hintPanel);
+        _hintPanel = new PanelContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        _hintPanel.AddThemeStyleboxOverride("panel", MakeGlassStyle(18, new Color(0.094f, 0.094f, 0.125f, 0.80f)));
+        _hintPanel.AnchorLeft = 0.5f;
+        _hintPanel.AnchorRight = 0.5f;
+        _hintPanel.AnchorTop = 1f;
+        _hintPanel.AnchorBottom = 1f;
+        _hintPanel.OffsetLeft = -390f;
+        _hintPanel.OffsetRight = 390f;
+        _hintPanel.OffsetTop = -48f;
+        _hintPanel.OffsetBottom = -12f;
+        root.AddChild(_hintPanel);
 
         var hintLbl = new Label
         {
@@ -451,40 +494,46 @@ public partial class HudController : CanvasLayer
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
-        hintLbl.AddThemeFontSizeOverride("font_size", 11);
-        hintLbl.AddThemeColorOverride("font_color", Color.FromHtml("#d6d3d1"));
-        hintPanel.AddChild(hintLbl);
+        hintLbl.AddThemeFontSizeOverride("font_size", 13);
+        hintLbl.AddThemeColorOverride("font_color", Color.FromHtml("#e7e5e4"));
+        _hintPanel.AddChild(hintLbl);
     }
 
-    private void BuildEscMenu(Control root)
+    private void BuildEscAndSettings(Control root)
     {
-        _escMenuOverlay = new ColorRect
+        _escOverlay = new ColorRect
         {
-            Name = "EscMenuOverlay",
-            Color = new Color(0.03f, 0.03f, 0.06f, 0.68f),
+            Name = "EscOverlay",
+            Color = new Color(0.03f, 0.03f, 0.06f, 0.72f),
             Visible = false,
             MouseFilter = Control.MouseFilterEnum.Stop
         };
-        _escMenuOverlay.SetAnchorsPreset(Control.LayoutPreset.FullRect);
-        root.AddChild(_escMenuOverlay);
+        _escOverlay.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+        root.AddChild(_escOverlay);
 
         var center = new CenterContainer();
         center.SetAnchorsPreset(Control.LayoutPreset.FullRect);
-        _escMenuOverlay.AddChild(center);
+        _escOverlay.AddChild(center);
 
-        var card = new PanelContainer
+        BuildPauseMenuCard(center);
+        BuildSettingsCard(center);
+    }
+
+    private void BuildPauseMenuCard(CenterContainer center)
+    {
+        _pauseMenuCard = new PanelContainer
         {
-            CustomMinimumSize = new Vector2(370f, 0f)
+            CustomMinimumSize = new Vector2(360f, 0f)
         };
-        card.AddThemeStyleboxOverride("panel", MakeGlassStyle(24, new Color(0.10f, 0.10f, 0.14f, 0.96f), Color.FromHtml("#fbbf24")));
-        center.AddChild(card);
+        _pauseMenuCard.AddThemeStyleboxOverride("panel", MakeGlassStyle(24, new Color(0.10f, 0.10f, 0.14f, 0.96f), Color.FromHtml("#fbbf24")));
+        center.AddChild(_pauseMenuCard);
 
         var margin = new MarginContainer();
-        margin.AddThemeConstantOverride("margin_left", 24);
-        margin.AddThemeConstantOverride("margin_right", 24);
-        margin.AddThemeConstantOverride("margin_top", 22);
-        margin.AddThemeConstantOverride("margin_bottom", 22);
-        card.AddChild(margin);
+        margin.AddThemeConstantOverride("margin_left", 26);
+        margin.AddThemeConstantOverride("margin_right", 26);
+        margin.AddThemeConstantOverride("margin_top", 24);
+        margin.AddThemeConstantOverride("margin_bottom", 24);
+        _pauseMenuCard.AddChild(margin);
 
         var vbox = new VBoxContainer();
         vbox.AddThemeConstantOverride("separation", 12);
@@ -495,7 +544,7 @@ public partial class HudController : CanvasLayer
             Text = "♜  WIZARD'S CHESS",
             HorizontalAlignment = HorizontalAlignment.Center
         };
-        title.AddThemeFontSizeOverride("font_size", 18);
+        title.AddThemeFontSizeOverride("font_size", 20);
         title.AddThemeColorOverride("font_color", Color.FromHtml("#fde68a"));
         vbox.AddChild(title);
 
@@ -504,42 +553,13 @@ public partial class HudController : CanvasLayer
             Text = "Menu de Pausa",
             HorizontalAlignment = HorizontalAlignment.Center
         };
-        subtitle.AddThemeFontSizeOverride("font_size", 12);
+        subtitle.AddThemeFontSizeOverride("font_size", 13);
         subtitle.AddThemeColorOverride("font_color", Color.FromHtml("#a8a29e"));
         vbox.AddChild(subtitle);
 
         vbox.AddChild(new HSeparator());
 
-        var modeLbl = new Label
-        {
-            Text = "Modo de Exibição (F11)",
-            HorizontalAlignment = HorizontalAlignment.Center
-        };
-        modeLbl.AddThemeFontSizeOverride("font_size", 11);
-        modeLbl.AddThemeColorOverride("font_color", Color.FromHtml("#a8a29e"));
-        vbox.AddChild(modeLbl);
-
-        var modeRow = new HBoxContainer();
-        modeRow.AddThemeConstantOverride("separation", 6);
-        vbox.AddChild(modeRow);
-
-        _btnModeWindowed = MakePillButton("Janela", "Modo janela com minimizar, maximizar e fechar");
-        _btnModeWindowed.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-        _btnModeWindowed.Pressed += () => DisplayModeChanged?.Invoke(DisplayScreenMode.Windowed);
-        modeRow.AddChild(_btnModeWindowed);
-
-        _btnModeBorderless = MakePillButton("Sem Bordas", "Tela cheia sem bordas");
-        _btnModeBorderless.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-        _btnModeBorderless.Pressed += () => DisplayModeChanged?.Invoke(DisplayScreenMode.BorderlessFullscreen);
-        modeRow.AddChild(_btnModeBorderless);
-
-        _btnModeFullscreen = MakePillButton("Tela Cheia", "Tela cheia exclusiva");
-        _btnModeFullscreen.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-        _btnModeFullscreen.Pressed += () => DisplayModeChanged?.Invoke(DisplayScreenMode.ExclusiveFullscreen);
-        modeRow.AddChild(_btnModeFullscreen);
-
-        vbox.AddChild(new HSeparator());
-
+        // Exact requested order: Continuar -> Reiniciar -> Configurações -> Sair
         var btnResume = MakeMenuButton("▶  Continuar Partida", new Color(1f, 1f, 1f, 0.08f), new Color(1f, 1f, 1f, 0.18f), Color.FromHtml("#f5f5f4"));
         btnResume.Pressed += () => SetPauseMenuVisible(false);
         vbox.AddChild(btnResume);
@@ -552,32 +572,279 @@ public partial class HudController : CanvasLayer
         };
         vbox.AddChild(btnRestart);
 
+        var btnSettings = MakeMenuButton("⚙  Configurações", new Color(0.38f, 0.65f, 0.98f, 0.18f), new Color(0.58f, 0.77f, 0.99f, 0.45f), Color.FromHtml("#e0f2fe"));
+        btnSettings.Pressed += OpenSettingsView;
+        vbox.AddChild(btnSettings);
+
         var btnQuit = MakeMenuButton("✕  Sair do Jogo", new Color(0.96f, 0.25f, 0.37f, 0.22f), new Color(0.98f, 0.44f, 0.52f, 0.50f), Color.FromHtml("#fecdd3"));
         btnQuit.Pressed += () => QuitRequested?.Invoke();
         vbox.AddChild(btnQuit);
     }
 
-    private static Button MakeMenuButton(string text, Color bg, Color border, Color textColor)
+    private void BuildSettingsCard(CenterContainer center)
     {
-        var btn = new Button
+        _settingsCard = new PanelContainer
         {
-            Text = text,
-            CustomMinimumSize = new Vector2(0f, 40f),
+            CustomMinimumSize = new Vector2(480f, 360f),
+            Visible = false
+        };
+        _settingsCard.AddThemeStyleboxOverride("panel", MakeGlassStyle(24, new Color(0.10f, 0.10f, 0.14f, 0.97f), Color.FromHtml("#fbbf24")));
+        center.AddChild(_settingsCard);
+
+        var margin = new MarginContainer();
+        margin.AddThemeConstantOverride("margin_left", 24);
+        margin.AddThemeConstantOverride("margin_right", 24);
+        margin.AddThemeConstantOverride("margin_top", 20);
+        margin.AddThemeConstantOverride("margin_bottom", 22);
+        _settingsCard.AddChild(margin);
+
+        var vbox = new VBoxContainer();
+        vbox.AddThemeConstantOverride("separation", 14);
+        margin.AddChild(vbox);
+
+        // Header
+        var headerRow = new HBoxContainer();
+        vbox.AddChild(headerRow);
+
+        var btnBack = MakePillButton("← Voltar", "Voltar ao menu de pausa");
+        btnBack.Pressed += ShowPauseHome;
+        headerRow.AddChild(btnBack);
+
+        var title = new Label
+        {
+            Text = "⚙  CONFIGURAÇÕES",
+            HorizontalAlignment = HorizontalAlignment.Center,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
+        };
+        title.AddThemeFontSizeOverride("font_size", 18);
+        title.AddThemeColorOverride("font_color", Color.FromHtml("#fde68a"));
+        headerRow.AddChild(title);
+
+        headerRow.AddChild(new Control { CustomMinimumSize = new Vector2(72, 0) });
+
+        // Tabs Bar: Tela | Jogo | Áudio
+        var tabsRow = new HBoxContainer();
+        tabsRow.AddThemeConstantOverride("separation", 8);
+        vbox.AddChild(tabsRow);
+
+        _tabBtnScreen = MakePillButton("🖥  Tela", "Configurações de janela, FPS e dicas");
+        _tabBtnGame = MakePillButton("♟  Jogo", "Dificuldade da Inteligência Artificial");
+        _tabBtnAudio = MakePillButton("🔊  Áudio", "Volumes de som ambiente e SFX das peças");
+        _tabBtnScreen.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        _tabBtnGame.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        _tabBtnAudio.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        _tabBtnScreen.Pressed += () => SelectSettingsTab(0);
+        _tabBtnGame.Pressed += () => SelectSettingsTab(1);
+        _tabBtnAudio.Pressed += () => SelectSettingsTab(2);
+        tabsRow.AddChild(_tabBtnScreen);
+        tabsRow.AddChild(_tabBtnGame);
+        tabsRow.AddChild(_tabBtnAudio);
+
+        vbox.AddChild(new HSeparator());
+
+        // --- TAB 0: TELA ---
+        var screenBox = new VBoxContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill };
+        screenBox.AddThemeConstantOverride("separation", 14);
+        _tabContentScreen = screenBox;
+        vbox.AddChild(screenBox);
+
+        var modeTitle = new Label { Text = "Modo de Exibição (F11)" };
+        modeTitle.AddThemeFontSizeOverride("font_size", 14);
+        modeTitle.AddThemeColorOverride("font_color", Color.FromHtml("#f5f5f4"));
+        screenBox.AddChild(modeTitle);
+
+        var modeRow = new HBoxContainer();
+        modeRow.AddThemeConstantOverride("separation", 8);
+        screenBox.AddChild(modeRow);
+
+        _btnModeWindowed = MakePillButton("Janela", "Janela com minimizar, maximizar e fechar respeitando a barra de tarefas");
+        _btnModeBorderless = MakePillButton("Sem Bordas", "Tela cheia sem bordas");
+        _btnModeFullscreen = MakePillButton("Tela Cheia", "Tela cheia exclusiva com mouse confinado à tela");
+        _btnModeWindowed.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        _btnModeBorderless.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        _btnModeFullscreen.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        _btnModeWindowed.Pressed += () => DisplayModeChanged?.Invoke(DisplayScreenMode.Windowed);
+        _btnModeBorderless.Pressed += () => DisplayModeChanged?.Invoke(DisplayScreenMode.BorderlessFullscreen);
+        _btnModeFullscreen.Pressed += () => DisplayModeChanged?.Invoke(DisplayScreenMode.ExclusiveFullscreen);
+        modeRow.AddChild(_btnModeWindowed);
+        modeRow.AddChild(_btnModeBorderless);
+        modeRow.AddChild(_btnModeFullscreen);
+
+        var modeHint = new Label
+        {
+            Text = "• Tela Cheia: modo exclusivo onde o cursor permanece confinado na tela.\n• Janela: exibe minimizar/maximizar/fechar respeitando a barra de tarefas.",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart
+        };
+        modeHint.AddThemeFontSizeOverride("font_size", 12);
+        modeHint.AddThemeColorOverride("font_color", Color.FromHtml("#a8a29e"));
+        screenBox.AddChild(modeHint);
+
+        _chkShowFps = new CheckButton
+        {
+            Text = "Mostrar contador de FPS",
+            ButtonPressed = false,
             FocusMode = Control.FocusModeEnum.None
         };
-        btn.AddThemeFontSizeOverride("font_size", 14);
-        btn.AddThemeStyleboxOverride("normal", MakeGlassStyle(14, bg, border));
-        btn.AddThemeStyleboxOverride("hover", MakeGlassStyle(14, bg.Lightened(0.15f), border));
-        btn.AddThemeStyleboxOverride("pressed", MakeGlassStyle(14, bg.Lightened(0.25f), border));
-        btn.AddThemeColorOverride("font_color", textColor);
-        return btn;
+        _chkShowFps.AddThemeFontSizeOverride("font_size", 14);
+        _chkShowFps.AddThemeColorOverride("font_color", Color.FromHtml("#f5f5f4"));
+        _chkShowFps.Toggled += (pressed) => _fpsPanel.Visible = pressed;
+        screenBox.AddChild(_chkShowFps);
+
+        _chkShowHints = new CheckButton
+        {
+            Text = "Mostrar barra de dicas (como jogar)",
+            ButtonPressed = true,
+            FocusMode = Control.FocusModeEnum.None
+        };
+        _chkShowHints.AddThemeFontSizeOverride("font_size", 14);
+        _chkShowHints.AddThemeColorOverride("font_color", Color.FromHtml("#f5f5f4"));
+        _chkShowHints.Toggled += (pressed) => _hintPanel.Visible = pressed;
+        screenBox.AddChild(_chkShowHints);
+
+        // --- TAB 1: JOGO ---
+        var gameBox = new VBoxContainer
+        {
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+            Visible = false
+        };
+        gameBox.AddThemeConstantOverride("separation", 14);
+        _tabContentGame = gameBox;
+        vbox.AddChild(gameBox);
+
+        var diffTitle = new Label { Text = "Dificuldade da Inteligência Artificial" };
+        diffTitle.AddThemeFontSizeOverride("font_size", 14);
+        diffTitle.AddThemeColorOverride("font_color", Color.FromHtml("#f5f5f4"));
+        gameBox.AddChild(diffTitle);
+
+        var diffRow = new HBoxContainer();
+        diffRow.AddThemeConstantOverride("separation", 8);
+        gameBox.AddChild(diffRow);
+
+        _btnDiffEasy = MakePillButton("Fácil", "Profundidade 1 (Jogo Casual)");
+        _btnDiffMedium = MakePillButton("Médio", "Profundidade 3 + Quiescência");
+        _btnDiffMaster = MakePillButton("Mestre", "Profundidade 4 + Quiescência + Anti-Repetição");
+        _btnDiffEasy.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        _btnDiffMedium.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        _btnDiffMaster.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        _btnDiffEasy.Pressed += () => DifficultyChanged?.Invoke(AiDifficulty.Easy);
+        _btnDiffMedium.Pressed += () => DifficultyChanged?.Invoke(AiDifficulty.Medium);
+        _btnDiffMaster.Pressed += () => DifficultyChanged?.Invoke(AiDifficulty.Master);
+        diffRow.AddChild(_btnDiffEasy);
+        diffRow.AddChild(_btnDiffMedium);
+        diffRow.AddChild(_btnDiffMaster);
+
+        _diffDescriptionLabel = new Label
+        {
+            Text = "Médio: Profundidade 3 + Quiescência, Livro de Aberturas e Tabelas Posicionais.",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart
+        };
+        _diffDescriptionLabel.AddThemeFontSizeOverride("font_size", 13);
+        _diffDescriptionLabel.AddThemeColorOverride("font_color", Color.FromHtml("#d6d3d1"));
+        gameBox.AddChild(_diffDescriptionLabel);
+
+        // --- TAB 2: ÁUDIO ---
+        var audioBox = new VBoxContainer
+        {
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+            Visible = false
+        };
+        audioBox.AddThemeConstantOverride("separation", 16);
+        _tabContentAudio = audioBox;
+        vbox.AddChild(audioBox);
+
+        (_sliderMaster, _lblMasterPct) = AddVolumeSliderRow(audioBox, "Volume Geral", 100f,
+            v => MasterVolumeChanged?.Invoke(v / 100f));
+        (_sliderAmbient, _lblAmbientPct) = AddVolumeSliderRow(audioBox, "Som Ambiente (Catedral)", 65f,
+            v => AmbientVolumeChanged?.Invoke(v / 100f));
+        (_sliderSfx, _lblSfxPct) = AddVolumeSliderRow(audioBox, "SFX (Movimento das Peças)", 90f,
+            v => SfxVolumeChanged?.Invoke(v / 100f));
+
+        SelectSettingsTab(0);
     }
 
-    public void TogglePauseMenu() => SetPauseMenuVisible(!IsPauseMenuOpen);
+    private static (HSlider Slider, Label PctLabel) AddVolumeSliderRow(
+        VBoxContainer parent, string labelText, float initialPct, Action<float> onChanged)
+    {
+        var rowCol = new VBoxContainer();
+        rowCol.AddThemeConstantOverride("separation", 4);
+        parent.AddChild(rowCol);
+
+        var topRow = new HBoxContainer();
+        rowCol.AddChild(topRow);
+
+        var lbl = new Label { Text = labelText, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        lbl.AddThemeFontSizeOverride("font_size", 14);
+        lbl.AddThemeColorOverride("font_color", Color.FromHtml("#f5f5f4"));
+        topRow.AddChild(lbl);
+
+        var pctLbl = new Label { Text = $"{(int)initialPct}%" };
+        pctLbl.AddThemeFontSizeOverride("font_size", 13);
+        pctLbl.AddThemeColorOverride("font_color", Color.FromHtml("#fde68a"));
+        topRow.AddChild(pctLbl);
+
+        var slider = new HSlider
+        {
+            MinValue = 0,
+            MaxValue = 100,
+            Step = 1,
+            Value = initialPct,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            FocusMode = Control.FocusModeEnum.None
+        };
+        slider.ValueChanged += (val) =>
+        {
+            pctLbl.Text = $"{(int)val}%";
+            onChanged((float)val);
+        };
+        rowCol.AddChild(slider);
+
+        return (slider, pctLbl);
+    }
+
+    private void SelectSettingsTab(int index)
+    {
+        _tabContentScreen.Visible = index == 0;
+        _tabContentGame.Visible = index == 1;
+        _tabContentAudio.Visible = index == 2;
+        StyleActiveButton(_tabBtnScreen, index == 0, false);
+        StyleActiveButton(_tabBtnGame, index == 1, false);
+        StyleActiveButton(_tabBtnAudio, index == 2, false);
+    }
+
+    private void OpenSettingsView()
+    {
+        _pauseMenuCard.Visible = false;
+        _settingsCard.Visible = true;
+    }
+
+    private void ShowPauseHome()
+    {
+        _settingsCard.Visible = false;
+        _pauseMenuCard.Visible = true;
+    }
+
+    public void HandleEscapePressed()
+    {
+        if (!IsPauseMenuOpen)
+        {
+            ShowPauseHome();
+            SetPauseMenuVisible(true);
+        }
+        else if (_settingsCard.Visible)
+        {
+            ShowPauseHome();
+        }
+        else
+        {
+            SetPauseMenuVisible(false);
+        }
+    }
 
     public void SetPauseMenuVisible(bool visible)
     {
-        if (_escMenuOverlay != null) _escMenuOverlay.Visible = visible;
+        if (_escOverlay == null) return;
+        _escOverlay.Visible = visible;
+        if (visible) ShowPauseHome();
     }
 
     public void SetDisplayModeHighlight(DisplayScreenMode mode)
@@ -586,6 +853,17 @@ public partial class HudController : CanvasLayer
         StyleActiveButton(_btnModeWindowed, mode == DisplayScreenMode.Windowed, false);
         StyleActiveButton(_btnModeBorderless, mode == DisplayScreenMode.BorderlessFullscreen, false);
         StyleActiveButton(_btnModeFullscreen, mode == DisplayScreenMode.ExclusiveFullscreen, false);
+    }
+
+    public void SetAudioSliders(float master, float ambient, float sfx)
+    {
+        if (_sliderMaster == null) return;
+        _sliderMaster.SetValueNoSignal(MathF.Round(master * 100f));
+        _lblMasterPct.Text = $"{(int)MathF.Round(master * 100f)}%";
+        _sliderAmbient.SetValueNoSignal(MathF.Round(ambient * 100f));
+        _lblAmbientPct.Text = $"{(int)MathF.Round(ambient * 100f)}%";
+        _sliderSfx.SetValueNoSignal(MathF.Round(sfx * 100f));
+        _lblSfxPct.Text = $"{(int)MathF.Round(sfx * 100f)}%";
     }
 
     private void ToggleLogPanel()
@@ -601,7 +879,16 @@ public partial class HudController : CanvasLayer
         _logColumnsHeader.Visible = !_logCollapsed;
         _moveLogScroll.Visible = !_logCollapsed;
         _btnLogCollapse.Text = _logCollapsed ? "▼" : "▲";
-        _moveLogPanel.OffsetBottom = _logCollapsed ? 185f : 640f;
+        if (_logCollapsed)
+        {
+            _moveLogPanel.AnchorBottom = 0f;
+            _moveLogPanel.OffsetBottom = 185f;
+        }
+        else
+        {
+            _moveLogPanel.AnchorBottom = 1f;
+            _moveLogPanel.OffsetBottom = -62f;
+        }
     }
 
     public void ShowToast(string message)
@@ -645,15 +932,15 @@ public partial class HudController : CanvasLayer
         StyleActiveButton(_btnCtrlWhite, !whiteIsAi, whiteIsAi);
         StyleActiveButton(_btnCtrlBlack, !blackIsAi, blackIsAi);
 
-        bool anyAi = whiteIsAi || blackIsAi;
-        _difficultyGroup.Modulate = anyAi ? Colors.White : new Color(1f, 1f, 1f, 0.4f);
-        _btnDiffEasy.Disabled = !anyAi;
-        _btnDiffMedium.Disabled = !anyAi;
-        _btnDiffMaster.Disabled = !anyAi;
-
         StyleActiveButton(_btnDiffEasy, difficulty == AiDifficulty.Easy, false);
         StyleActiveButton(_btnDiffMedium, difficulty == AiDifficulty.Medium, false);
         StyleActiveButton(_btnDiffMaster, difficulty == AiDifficulty.Master, false);
+        _diffDescriptionLabel.Text = difficulty switch
+        {
+            AiDifficulty.Easy => "Fácil: Profundidade 1 com ruído estocástico (ideal para partidas casuais).",
+            AiDifficulty.Medium => "Médio: Profundidade 3 + Quiescência, Livro de Aberturas e Tabelas Posicionais.",
+            _ => "Mestre: Profundidade 4 + Quiescência determinística, Killer Moves e Anti-Repetição."
+        };
 
         _btnUndo.Disabled = !canUndo;
         _btnUndo.Modulate = canUndo ? Colors.White : new Color(1f, 1f, 1f, 0.4f);
@@ -717,7 +1004,26 @@ public partial class HudController : CanvasLayer
             _ => "Final"
         };
 
+        // Fast incremental append when exactly 1 new move was added
+        if (moveLog.Count > 0 && moveLog.Count == _renderedMoveCount + 1)
+        {
+            if (_renderedMoveCount == 0)
+            {
+                foreach (Node child in _moveLogBody.GetChildren()) child.QueueFree();
+            }
+            AppendMoveCell(moveLog[^1]);
+            _renderedMoveCount = moveLog.Count;
+            UpdateMoveLogFooter(moveLog[^1]);
+            CallDeferred(nameof(ScrollLogToBottom));
+            return;
+        }
+
+        // Full rebuild (Reset / Undo / initial load)
         foreach (Node child in _moveLogBody.GetChildren()) child.QueueFree();
+        _renderedMoveCount = 0;
+        _lastTurnRow = null;
+        _lastRowPlaceholder = null;
+        _lastLatestButton = null;
 
         if (moveLog.Count == 0)
         {
@@ -726,47 +1032,70 @@ public partial class HudController : CanvasLayer
                 Text = "Nenhum movimento registrado ainda.",
                 HorizontalAlignment = HorizontalAlignment.Center
             };
-            empty.AddThemeFontSizeOverride("font_size", 12);
+            empty.AddThemeFontSizeOverride("font_size", 13);
             empty.AddThemeColorOverride("font_color", Color.FromHtml("#a8a29e"));
             _moveLogBody.AddChild(empty);
             _lastMoveSummary.Text = "Aguardando abertura...";
             return;
         }
 
-        for (int i = 0; i < moveLog.Count; i += 2)
+        for (int i = 0; i < moveLog.Count; i++)
         {
-            int turnNum = (i / 2) + 1;
-            MoveLogEntry whiteMove = moveLog[i];
-            MoveLogEntry? blackMove = i + 1 < moveLog.Count ? moveLog[i + 1] : null;
+            AppendMoveCell(moveLog[i]);
+        }
+        _renderedMoveCount = moveLog.Count;
+        UpdateMoveLogFooter(moveLog[^1]);
+        CallDeferred(nameof(ScrollLogToBottom));
+    }
 
+    private void AppendMoveCell(MoveLogEntry entry)
+    {
+        if (_lastLatestButton != null && IsInstanceValid(_lastLatestButton))
+        {
+            StyleMoveButton(_lastLatestButton, isLatest: false);
+        }
+
+        Button newBtn = CreateMoveCell(entry, isLatest: true);
+        _lastLatestButton = newBtn;
+
+        if (entry.Color == PieceColor.White || _lastTurnRow == null)
+        {
             var row = new HBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-            row.AddThemeConstantOverride("separation", 4);
+            row.AddThemeConstantOverride("separation", 5);
             _moveLogBody.AddChild(row);
 
-            var numLbl = new Label { Text = $"{turnNum}.", CustomMinimumSize = new Vector2(30, 0) };
-            numLbl.AddThemeFontSizeOverride("font_size", 11);
+            var numLbl = new Label { Text = $"{entry.TurnNumber}.", CustomMinimumSize = new Vector2(30, 0) };
+            numLbl.AddThemeFontSizeOverride("font_size", 12);
             numLbl.AddThemeColorOverride("font_color", Color.FromHtml("#a8a29e"));
             row.AddChild(numLbl);
 
-            row.AddChild(CreateMoveCell(whiteMove, whiteMove.Ply == moveLog.Count));
-            if (blackMove != null)
-            {
-                row.AddChild(CreateMoveCell(blackMove, blackMove.Ply == moveLog.Count));
-            }
-            else
-            {
-                var placeholder = new Label { Text = "...", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-                placeholder.AddThemeColorOverride("font_color", Color.FromHtml("#57534e"));
-                row.AddChild(placeholder);
-            }
-        }
+            row.AddChild(newBtn);
 
-        MoveLogEntry last = moveLog[^1];
+            var placeholder = new Label { Text = "...", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+            placeholder.AddThemeFontSizeOverride("font_size", 12);
+            placeholder.AddThemeColorOverride("font_color", Color.FromHtml("#57534e"));
+            row.AddChild(placeholder);
+
+            _lastTurnRow = row;
+            _lastRowPlaceholder = placeholder;
+        }
+        else
+        {
+            if (_lastRowPlaceholder != null && IsInstanceValid(_lastRowPlaceholder))
+            {
+                _lastRowPlaceholder.QueueFree();
+                _lastRowPlaceholder = null;
+            }
+            _lastTurnRow.AddChild(newBtn);
+            _lastTurnRow = null;
+        }
+    }
+
+    private void UpdateMoveLogFooter(MoveLogEntry last)
+    {
         string sideName = last.Color == PieceColor.White ? "Mármore" : "Obsidiana";
         string sep = last.Color == PieceColor.White ? "." : "...";
         _lastMoveSummary.Text = $"Último: {last.TurnNumber}{sep} {last.SanPt} ({last.From}→{last.To}) • {sideName}";
-
-        CallDeferred(nameof(ScrollLogToBottom));
     }
 
     private void ScrollLogToBottom()
@@ -784,17 +1113,13 @@ public partial class HudController : CanvasLayer
         {
             Text = $"{entry.Icon}{entry.SanPt}{badge}  {entry.From}→{entry.To}",
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            CustomMinimumSize = new Vector2(0f, 28f),
+            CustomMinimumSize = new Vector2(0f, 30f),
             Alignment = HorizontalAlignment.Left,
             FocusMode = Control.FocusModeEnum.None,
             ClipText = true
         };
-        btn.AddThemeFontSizeOverride("font_size", 11);
-        var style = MakeGlassStyle(8, isLatest ? new Color(0.98f, 0.75f, 0.14f, 0.22f) : new Color(1f, 1f, 1f, 0.06f),
-            isLatest ? Color.FromHtml("#fcd34d") : new Color(1f, 1f, 1f, 0.08f));
-        btn.AddThemeStyleboxOverride("normal", style);
-        btn.AddThemeStyleboxOverride("hover", MakeGlassStyle(8, new Color(1f, 1f, 1f, 0.15f)));
-        btn.AddThemeColorOverride("font_color", isLatest ? Color.FromHtml("#fef3c7") : Color.FromHtml("#e7e5e4"));
+        btn.AddThemeFontSizeOverride("font_size", 12);
+        StyleMoveButton(btn, isLatest);
 
         string fromSq = entry.From;
         string toSq = entry.To;
@@ -802,6 +1127,15 @@ public partial class HudController : CanvasLayer
         btn.MouseExited += () => MoveLogHoverExited?.Invoke();
         btn.Pressed += () => MoveLogClicked?.Invoke(fromSq, toSq);
         return btn;
+    }
+
+    private static void StyleMoveButton(Button btn, bool isLatest)
+    {
+        var style = MakeGlassStyle(8, isLatest ? new Color(0.98f, 0.75f, 0.14f, 0.22f) : new Color(1f, 1f, 1f, 0.06f),
+            isLatest ? Color.FromHtml("#fcd34d") : new Color(1f, 1f, 1f, 0.08f));
+        btn.AddThemeStyleboxOverride("normal", style);
+        btn.AddThemeStyleboxOverride("hover", MakeGlassStyle(8, new Color(1f, 1f, 1f, 0.15f)));
+        btn.AddThemeColorOverride("font_color", isLatest ? Color.FromHtml("#fef3c7") : Color.FromHtml("#e7e5e4"));
     }
 
     public override void _Process(double delta)
@@ -825,6 +1159,32 @@ public partial class HudController : CanvasLayer
             _pgnResetTimer -= dt;
             if (_pgnResetTimer <= 0f) _btnCopyPgn.Text = "📋 PGN";
         }
+
+        if (_fpsPanel != null && _fpsPanel.Visible)
+        {
+            _fpsAccum += dt;
+            if (_fpsAccum >= 0.25f)
+            {
+                _fpsAccum = 0f;
+                _fpsLabel.Text = $"{Engine.GetFramesPerSecond():0} FPS";
+            }
+        }
+    }
+
+    private static Button MakeMenuButton(string text, Color bg, Color border, Color textColor)
+    {
+        var btn = new Button
+        {
+            Text = text,
+            CustomMinimumSize = new Vector2(0f, 44f),
+            FocusMode = Control.FocusModeEnum.None
+        };
+        btn.AddThemeFontSizeOverride("font_size", 15);
+        btn.AddThemeStyleboxOverride("normal", MakeGlassStyle(14, bg, border));
+        btn.AddThemeStyleboxOverride("hover", MakeGlassStyle(14, bg.Lightened(0.15f), border));
+        btn.AddThemeStyleboxOverride("pressed", MakeGlassStyle(14, bg.Lightened(0.25f), border));
+        btn.AddThemeColorOverride("font_color", textColor);
+        return btn;
     }
 
     private static Button MakePillButton(string text, string tooltip, bool accentAmber = false)
@@ -835,13 +1195,13 @@ public partial class HudController : CanvasLayer
             TooltipText = tooltip,
             FocusMode = Control.FocusModeEnum.None
         };
-        btn.AddThemeFontSizeOverride("font_size", 12);
-        Color bg = accentAmber ? new Color(0.98f, 0.75f, 0.14f, 0.22f) : new Color(1f, 1f, 1f, 0.06f);
-        Color border = accentAmber ? new Color(0.99f, 0.83f, 0.30f, 0.45f) : new Color(1f, 1f, 1f, 0.14f);
+        btn.AddThemeFontSizeOverride("font_size", 13);
+        Color bg = accentAmber ? new Color(0.98f, 0.75f, 0.14f, 0.22f) : new Color(1f, 1f, 1f, 0.07f);
+        Color border = accentAmber ? new Color(0.99f, 0.83f, 0.30f, 0.45f) : new Color(1f, 1f, 1f, 0.15f);
         btn.AddThemeStyleboxOverride("normal", MakeGlassStyle(16, bg, border));
         btn.AddThemeStyleboxOverride("hover", MakeGlassStyle(16, new Color(1f, 1f, 1f, 0.16f), border));
         btn.AddThemeStyleboxOverride("pressed", MakeGlassStyle(16, new Color(1f, 1f, 1f, 0.22f), border));
-        btn.AddThemeColorOverride("font_color", accentAmber ? Color.FromHtml("#fde68a") : Color.FromHtml("#e7e5e4"));
+        btn.AddThemeColorOverride("font_color", accentAmber ? Color.FromHtml("#fde68a") : Color.FromHtml("#f5f5f4"));
         return btn;
     }
 
@@ -849,27 +1209,27 @@ public partial class HudController : CanvasLayer
     {
         if (activeAmber)
         {
-            btn.AddThemeStyleboxOverride("normal", MakeGlassStyle(16, new Color(0.98f, 0.75f, 0.14f, 0.24f), new Color(0.99f, 0.83f, 0.30f, 0.45f)));
+            btn.AddThemeStyleboxOverride("normal", MakeGlassStyle(16, new Color(0.98f, 0.75f, 0.14f, 0.24f), new Color(0.99f, 0.83f, 0.30f, 0.50f)));
             btn.AddThemeColorOverride("font_color", Color.FromHtml("#fde68a"));
         }
         else if (activePurple)
         {
-            btn.AddThemeStyleboxOverride("normal", MakeGlassStyle(16, new Color(0.66f, 0.33f, 0.97f, 0.22f), new Color(0.75f, 0.52f, 0.99f, 0.42f)));
+            btn.AddThemeStyleboxOverride("normal", MakeGlassStyle(16, new Color(0.66f, 0.33f, 0.97f, 0.22f), new Color(0.75f, 0.52f, 0.99f, 0.45f)));
             btn.AddThemeColorOverride("font_color", Color.FromHtml("#e9d5ff"));
         }
         else
         {
-            btn.AddThemeStyleboxOverride("normal", MakeGlassStyle(16, new Color(1f, 1f, 1f, 0.06f), new Color(1f, 1f, 1f, 0.14f)));
-            btn.AddThemeColorOverride("font_color", Color.FromHtml("#d6d3d1"));
+            btn.AddThemeStyleboxOverride("normal", MakeGlassStyle(16, new Color(1f, 1f, 1f, 0.07f), new Color(1f, 1f, 1f, 0.15f)));
+            btn.AddThemeColorOverride("font_color", Color.FromHtml("#e7e5e4"));
         }
     }
 
     private static StyleBoxFlat MakeGlassStyle(int radius, Color bg, Color? border = null)
     {
-        var sb = new StyleBoxFlat
+        return new StyleBoxFlat
         {
             BgColor = bg,
-            BorderColor = border ?? new Color(1f, 1f, 1f, 0.14f),
+            BorderColor = border ?? new Color(1f, 1f, 1f, 0.15f),
             CornerRadiusTopLeft = radius,
             CornerRadiusTopRight = radius,
             CornerRadiusBottomLeft = radius,
@@ -883,6 +1243,5 @@ public partial class HudController : CanvasLayer
             ContentMarginTop = 5,
             ContentMarginBottom = 5
         };
-        return sb;
     }
 }

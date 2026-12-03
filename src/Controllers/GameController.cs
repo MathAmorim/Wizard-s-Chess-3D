@@ -29,7 +29,7 @@ public partial class GameController : Node3D
 
     private readonly Dictionary<string, Piece3D> _pieceNodes = new();
     private readonly List<MoveLogEntry> _moveLog = new();
-    private readonly List<string> _positionHistory = new();
+    private readonly List<ulong> _positionHistory = new();
     private MoveLogEntry? _lastWhiteMove;
     private MoveLogEntry? _lastBlackMove;
 
@@ -115,11 +115,12 @@ public partial class GameController : Node3D
         AddChild(_hud);
         BindHudEvents();
 
-        _positionHistory.Add(_board.GetPositionKey());
+        _positionHistory.Add(_board.ComputePositionHash());
         SyncPiecesWithBoard();
         ApplyDisplayMode(DisplayScreenMode.Windowed, showFeedback: false);
         _hud.SetCameraLabel(_cameraCtrl.CurrentPresetName);
         _hud.SetSoundEnabled(_audio.Enabled);
+        _hud.SetAudioSliders(_audio.MasterVolume, _audio.AmbientVolume, _audio.SfxVolume);
         _hud.RenderMoveLog(_moveLog, ChessEvaluators.DetectGamePhase(_board, _moveLog.Count));
         UpdateHudStatus();
         AnnounceAssignedSide();
@@ -162,6 +163,13 @@ public partial class GameController : Node3D
             ApplyDisplayMode(mode, showFeedback: true);
             _audio.PlaySelect();
         };
+        _hud.MasterVolumeChanged += (v) =>
+        {
+            _audio.SetMasterVolume(v);
+            _hud.SetSoundEnabled(_audio.Enabled && v > 0.001f);
+        };
+        _hud.AmbientVolumeChanged += (v) => _audio.SetAmbientVolume(v);
+        _hud.SfxVolumeChanged += (v) => _audio.SetSfxVolume(v);
         _hud.CopyPgnRequested += () =>
         {
             if (_moveLog.Count == 0) return;
@@ -222,7 +230,6 @@ public partial class GameController : Node3D
 
     private void OnDifficultyChanged(AiDifficulty level)
     {
-        if (!_whiteIsAi && !_blackIsAi) return;
         if (_aiDifficulty == level) return;
         _aiDifficulty = level;
         string depthLabel = level == AiDifficulty.Easy ? "1" : (level == AiDifficulty.Medium ? "3+Q" : "4+Q");
@@ -313,7 +320,7 @@ public partial class GameController : Node3D
         _lastBlackMove = null;
 
         _board.Reset();
-        _positionHistory.Add(_board.GetPositionKey());
+        _positionHistory.Add(_board.ComputePositionHash());
 
         SyncPiecesWithBoard();
         _hud.RenderMoveLog(_moveLog, ChessEvaluators.DetectGamePhase(_board, 0));
@@ -390,7 +397,7 @@ public partial class GameController : Node3D
         string fen = _board.ToFen();
         AiDifficulty diff = _aiDifficulty;
         int moveCount = _moveLog.Count;
-        var historySnapshot = new List<string>(_positionHistory);
+        var historySnapshot = new List<ulong>(_positionHistory);
         MoveLogEntry? lastW = _lastWhiteMove;
         MoveLogEntry? lastB = _lastBlackMove;
 
@@ -437,7 +444,7 @@ public partial class GameController : Node3D
         Piece3D? defender = move.IsCapture && _pieceNodes.TryGetValue(defenderSq, out Piece3D? def) ? def : null;
 
         ChessMove executed = _board.MakeMove(move, computeSan: true);
-        _positionHistory.Add(_board.GetPositionKey());
+        _positionHistory.Add(_board.ComputePositionHash());
         RecordMoveInLog(executed);
 
         Vector3 startPos = customStartPos ?? ChessBoard3D.SquareToWorld(fromSq);
@@ -582,6 +589,7 @@ public partial class GameController : Node3D
                     DisplayServer.WindowSetMode(DisplayServer.WindowMode.Windowed);
                     DisplayServer.WindowSetFlag(DisplayServer.WindowFlags.Borderless, false);
                     DisplayServer.WindowSetFlag(DisplayServer.WindowFlags.ResizeDisabled, false);
+                    Input.MouseMode = Input.MouseModeEnum.Visible;
 
                     int screen = DisplayServer.WindowGetCurrentScreen();
                     Rect2I usable = DisplayServer.ScreenGetUsableRect(screen);
@@ -603,11 +611,13 @@ public partial class GameController : Node3D
                 case DisplayScreenMode.BorderlessFullscreen:
                     DisplayServer.WindowSetFlag(DisplayServer.WindowFlags.Borderless, true);
                     DisplayServer.WindowSetMode(DisplayServer.WindowMode.Fullscreen);
+                    Input.MouseMode = Input.MouseModeEnum.Visible;
                     break;
 
                 case DisplayScreenMode.ExclusiveFullscreen:
                     DisplayServer.WindowSetFlag(DisplayServer.WindowFlags.Borderless, false);
                     DisplayServer.WindowSetMode(DisplayServer.WindowMode.ExclusiveFullscreen);
+                    Input.MouseMode = Input.MouseModeEnum.Confined;
                     break;
             }
         }
@@ -618,9 +628,22 @@ public partial class GameController : Node3D
             {
                 DisplayScreenMode.Windowed => "Modo de Exibição: Janela",
                 DisplayScreenMode.BorderlessFullscreen => "Modo de Exibição: Tela Cheia sem Bordas",
-                _ => "Modo de Exibição: Tela Cheia"
+                _ => "Modo de Exibição: Tela Cheia (Exclusiva)"
             };
             _hud.ShowToast(label);
+        }
+    }
+
+    public override void _Notification(int what)
+    {
+        if (DisplayServer.GetName() == "headless") return;
+        if (what == NotificationApplicationFocusOut)
+        {
+            Input.MouseMode = Input.MouseModeEnum.Visible;
+        }
+        else if (what == NotificationApplicationFocusIn && _displayMode == DisplayScreenMode.ExclusiveFullscreen)
+        {
+            Input.MouseMode = Input.MouseModeEnum.Confined;
         }
     }
 
@@ -661,7 +684,7 @@ public partial class GameController : Node3D
             }
             if (keyEvent.Keycode == Key.Escape)
             {
-                _hud.TogglePauseMenu();
+                _hud.HandleEscapePressed();
                 _audio.PlaySelect();
                 GetViewport().SetInputAsHandled();
                 return;
