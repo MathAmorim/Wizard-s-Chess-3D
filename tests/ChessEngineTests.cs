@@ -181,8 +181,17 @@ internal static class Program
     private static void TestAiOpeningBook()
     {
         var ai = new ChessAI();
-        var res = ai.FindBestMove(ChessBoard.InitialFen, AiDifficulty.Medium, 0, Array.Empty<string>(), null, null);
+        var res = ai.FindBestMove(ChessBoard.InitialFen, AiDifficulty.Medium, 0, Array.Empty<ulong>(), null, null);
         Assert(res.BestMove.HasValue && res.Telemetry.Depth == "Livro", $"Expected opening book hit, got {res.Telemetry.Depth}");
+
+        // Verify zero-allocation position hash stability across make/undo
+        var b = new ChessBoard();
+        ulong h0 = b.ComputePositionHash();
+        Assert(b.TryMakeMove("e2", "e4", PieceType.Queen, out _), "e4");
+        ulong h1 = b.ComputePositionHash();
+        Assert(h0 != h1, "Position hash did not change after e4");
+        Assert(b.UndoMove(), "undo e4");
+        Assert(b.ComputePositionHash() == h0, "Position hash not restored after undo");
     }
 
     private static async Task TestAiMateInOneAsync()
@@ -190,7 +199,7 @@ internal static class Program
         // White to move: Qg7# is mate in 1
         const string mateIn1Fen = "6k1/5ppp/8/8/8/5Q2/6PP/6K1 w - - 0 1";
         var ai = new ChessAI();
-        var res = await ai.FindBestMoveAsync(mateIn1Fen, AiDifficulty.Master, 20, Array.Empty<string>(), null, null);
+        var res = await ai.FindBestMoveAsync(mateIn1Fen, AiDifficulty.Master, 20, Array.Empty<ulong>(), null, null);
         if (!res.BestMove.HasValue) throw new Exception("AI returned no move");
         var checkBoard = new ChessBoard(mateIn1Fen);
         checkBoard.MakeMove(res.BestMove.Value);

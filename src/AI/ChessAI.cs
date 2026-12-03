@@ -20,55 +20,75 @@ public readonly record struct AiSearchResult(ChessMove? BestMove, AiTelemetry Te
 public sealed class ChessAI
 {
     private const int InfinityScore = 1_000_000;
+    private const int MaxSearchPlies = 20;
 
-    private static readonly HashSet<int> CenterSquares = new()
-    {
-        SquareUtil.AlgebraicToIndex("d4"),
-        SquareUtil.AlgebraicToIndex("d5"),
-        SquareUtil.AlgebraicToIndex("e4"),
-        SquareUtil.AlgebraicToIndex("e5")
-    };
-
-    private static readonly HashSet<int> ExtendedCenterSquares = new()
-    {
-        SquareUtil.AlgebraicToIndex("c3"), SquareUtil.AlgebraicToIndex("d3"),
-        SquareUtil.AlgebraicToIndex("e3"), SquareUtil.AlgebraicToIndex("f3"),
-        SquareUtil.AlgebraicToIndex("c4"), SquareUtil.AlgebraicToIndex("f4"),
-        SquareUtil.AlgebraicToIndex("c5"), SquareUtil.AlgebraicToIndex("f5"),
-        SquareUtil.AlgebraicToIndex("c6"), SquareUtil.AlgebraicToIndex("d6"),
-        SquareUtil.AlgebraicToIndex("e6"), SquareUtil.AlgebraicToIndex("f6")
-    };
+    private static readonly bool[] CenterSquareTable = BuildSquareMask("d4", "d5", "e4", "e5");
+    private static readonly bool[] ExtendedCenterTable = BuildSquareMask(
+        "c3", "d3", "e3", "f3", "c4", "f4", "c5", "f5", "c6", "d6", "e6", "f6");
 
     private int _nodesEvaluated;
-    private readonly string?[,] _killerMoves = new string?[12, 2];
-    private List<string> _positionHistory = new();
+    private readonly int[,] _killerMoves = new int[MaxSearchPlies, 2];
+    private ulong[] _positionHashes = Array.Empty<ulong>();
     private MoveLogEntry? _lastWhiteMove;
     private MoveLogEntry? _lastBlackMove;
     private readonly Random _rng = new();
+
+    // Reusable per-ply buffers to eliminate GC pauses during Negamax/Quiescence
+    private readonly List<ChessMove>[] _legalBuffers;
+    private readonly List<ChessMove>[] _pseudoBuffers;
+    private readonly int[][] _priorityBuffers;
+
+    public ChessAI()
+    {
+        _legalBuffers = new List<ChessMove>[MaxSearchPlies];
+        _pseudoBuffers = new List<ChessMove>[MaxSearchPlies];
+        _priorityBuffers = new int[MaxSearchPlies][];
+        for (int i = 0; i < MaxSearchPlies; i++)
+        {
+            _legalBuffers[i] = new List<ChessMove>(64);
+            _pseudoBuffers[i] = new List<ChessMove>(64);
+            _priorityBuffers[i] = new int[256];
+        }
+    }
+
+    private static bool[] BuildSquareMask(params string[] squares)
+    {
+        var mask = new bool[64];
+        foreach (string s in squares)
+        {
+            int idx = SquareUtil.AlgebraicToIndex(s);
+            if (idx >= 0) mask[idx] = true;
+        }
+        return mask;
+    }
+
+    private static int PackMove(ChessMove m) => (m.From << 6) | m.To;
 
     public Task<AiSearchResult> FindBestMoveAsync(
         string fen,
         AiDifficulty difficulty,
         int moveLogLength,
-        IReadOnlyList<string> positionHistory,
+        IReadOnlyList<ulong> positionHashes,
         MoveLogEntry? lastWhiteMove,
         MoveLogEntry? lastBlackMove,
         CancellationToken ct = default)
     {
-        var historyCopy = new List<string>(positionHistory);
-        return Task.Run(() => FindBestMove(fen, difficulty, moveLogLength, historyCopy, lastWhiteMove, lastBlackMove, ct), ct);
+        ulong[] hashesCopy = new ulong[positionHashes.Count];
+        for (int i = 0; i < positionHashes.Count; i++) hashesCopy[i] = positionHashes[i];
+        return Task.Run(() => FindBestMove(fen, difficulty, moveLogLength, hashesCopy, lastWhiteMove, lastBlackMove, ct), ct);
     }
 
     public AiSearchResult FindBestMove(
         string fen,
         AiDifficulty difficulty,
         int moveLogLength,
-        IReadOnlyList<string> positionHistory,
+        IReadOnlyList<ulong> positionHashes,
         MoveLogEntry? lastWhiteMove,
         MoveLogEntry? lastBlackMove,
         CancellationToken ct = default)
     {
-        _positionHistory = new List<string>(positionHistory);
+        _positionHashes = new ulong[positionHashes.Count];
+        for (int i = 0; i < positionHashes.Count; i++) _positionHashes[i] = positionHashes[i];
         _lastWhiteMove = lastWhiteMove;
         _lastBlackMove = lastBlackMove;
         Array.Clear(_killerMoves, 0, _killerMoves.Length);
@@ -76,12 +96,15 @@ public sealed class ChessAI
         var board = new ChessBoard(fen);
         PieceColor aiColor = board.Turn;
         GamePhase phase = ChessEvaluators.DetectGamePhase(board, moveLogLength);
-        var legalMoves = OrderMoves(board.GenerateLegalMoves(false, false), 0, phase);
 
-        if (legalMoves.Count == 0)
+        var rootMoves = _legalBuffers[0];
+        board.GenerateLegalMovesInto(rootMoves, _pseudoBuffers[0], capturesOrPromotionsOnly: false);
+        if (rootMoves.Count == 0)
         {
             return new AiSearchResult(null, new AiTelemetry("0", 0, 0));
         }
+
+        OrderMovesInPlace(rootMoves, 0, phase);
 
         // 1. Grandmaster Opening Book
         if (difficulty != AiDifficulty.Easy && moveLogLength < 10)
@@ -89,15 +112,15 @@ public sealed class ChessAI
             string bookKey = board.GetBookKey();
             if (ChessEvaluators.OpeningBook.TryGetValue(bookKey, out string[]? candidates) && candidates.Length > 0)
             {
-                var matching = new List<ChessMove>();
-                for (int i = 0; i < legalMoves.Count; i++)
+                var matching = new List<ChessMove>(4);
+                for (int i = 0; i < rootMoves.Count; i++)
                 {
-                    string uci = legalMoves[i].FromSquare + legalMoves[i].ToSquare;
+                    string uci = rootMoves[i].FromSquare + rootMoves[i].ToSquare;
                     for (int j = 0; j < candidates.Length; j++)
                     {
                         if (candidates[j] == uci)
                         {
-                            matching.Add(legalMoves[i]);
+                            matching.Add(rootMoves[i]);
                             break;
                         }
                     }
@@ -134,17 +157,16 @@ public sealed class ChessAI
                 break;
         }
 
-        ChessMove bestMove = legalMoves[0];
+        ChessMove bestMove = rootMoves[0];
         double bestScore = -InfinityScore;
         int alpha = -InfinityScore;
         const int beta = InfinityScore;
 
-        for (int i = 0; i < legalMoves.Count; i++)
+        for (int i = 0; i < rootMoves.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
-            ChessMove move = legalMoves[i];
+            ChessMove move = rootMoves[i];
 
-            // Skip underpromotions in root search to keep branching focused unless it's the only option
             if (move.IsPromotion && move.Promotion != PieceType.Queen && move.Promotion != PieceType.Knight)
                 continue;
 
@@ -172,22 +194,12 @@ public sealed class ChessAI
 
     private int Negamax(ChessBoard board, int depth, int alpha, int beta, int ply, bool useQuiescence, GamePhase phase, CancellationToken ct)
     {
-        if ((_nodesEvaluated & 1023) == 0) ct.ThrowIfCancellationRequested();
+        if ((_nodesEvaluated & 2047) == 0) ct.ThrowIfCancellationRequested();
         _nodesEvaluated++;
 
-        if (ply > 0 && CountPositionRepetitions(board) >= 1)
+        if (ply > 0 && CountPositionRepetitions(board.ComputePositionHash()) >= 1)
         {
             return -95;
-        }
-
-        var moves = board.GenerateLegalMoves(false, false);
-        if (moves.Count == 0)
-        {
-            if (board.IsInCheck())
-            {
-                return -95000 + ply * 120;
-            }
-            return 0; // Stalemate
         }
 
         if (board.IsFiftyMoveDraw() || board.IsInsufficientMaterial())
@@ -195,21 +207,30 @@ public sealed class ChessAI
             return 0;
         }
 
+        int bufIdx = ply < MaxSearchPlies ? ply : MaxSearchPlies - 1;
+        var moves = _legalBuffers[bufIdx];
+        board.GenerateLegalMovesInto(moves, _pseudoBuffers[bufIdx], capturesOrPromotionsOnly: false);
+
+        if (moves.Count == 0)
+        {
+            return board.IsInCheck() ? -95000 + ply * 120 : 0;
+        }
+
         if (depth <= 0)
         {
             if (useQuiescence)
             {
-                return QuiescenceNegamax(board, alpha, beta, 3, phase, ct);
+                return QuiescenceNegamax(board, alpha, beta, 3, ply, phase, ct);
             }
             return ChessEvaluators.EvaluateForSideToMove(board, phase);
         }
 
-        var ordered = OrderMoves(moves, ply, phase);
+        OrderMovesInPlace(moves, bufIdx, phase);
         int bestScore = -InfinityScore;
 
-        for (int i = 0; i < ordered.Count; i++)
+        for (int i = 0; i < moves.Count; i++)
         {
-            ChessMove move = ordered[i];
+            ChessMove move = moves[i];
             if (move.IsPromotion && move.Promotion != PieceType.Queen) continue;
 
             board.MakeMoveFast(move);
@@ -220,13 +241,13 @@ public sealed class ChessAI
             if (score > alpha) alpha = score;
             if (alpha >= beta)
             {
-                if (!move.IsCapture && ply < _killerMoves.GetLength(0))
+                if (!move.IsCapture && ply < MaxSearchPlies)
                 {
-                    string key = move.FromSquare + move.ToSquare;
-                    if (_killerMoves[ply, 0] != key)
+                    int packed = PackMove(move);
+                    if (_killerMoves[ply, 0] != packed)
                     {
                         _killerMoves[ply, 1] = _killerMoves[ply, 0];
-                        _killerMoves[ply, 0] = key;
+                        _killerMoves[ply, 0] = packed;
                     }
                 }
                 break;
@@ -236,19 +257,10 @@ public sealed class ChessAI
         return bestScore;
     }
 
-    private int QuiescenceNegamax(ChessBoard board, int alpha, int beta, int qDepthLeft, GamePhase phase, CancellationToken ct)
+    private int QuiescenceNegamax(ChessBoard board, int alpha, int beta, int qDepthLeft, int ply, GamePhase phase, CancellationToken ct)
     {
-        if ((_nodesEvaluated & 1023) == 0) ct.ThrowIfCancellationRequested();
+        if ((_nodesEvaluated & 2047) == 0) ct.ThrowIfCancellationRequested();
         _nodesEvaluated++;
-
-        if (board.IsCheckmate())
-        {
-            return -95000 - qDepthLeft * 50;
-        }
-        if (board.IsDraw())
-        {
-            return 0;
-        }
 
         int standPat = ChessEvaluators.EvaluateForSideToMove(board, phase);
         if (qDepthLeft <= 0) return standPat;
@@ -256,14 +268,21 @@ public sealed class ChessAI
         if (standPat >= beta) return beta;
         if (standPat > alpha) alpha = standPat;
 
-        var noisy = OrderMoves(board.GenerateLegalMoves(capturesOrPromotionsOnly: true, computeSan: false), 0, phase);
+        int bufIdx = ply < MaxSearchPlies ? ply : MaxSearchPlies - 1;
+        var noisy = _legalBuffers[bufIdx];
+        board.GenerateLegalMovesInto(noisy, _pseudoBuffers[bufIdx], capturesOrPromotionsOnly: true);
+
+        if (noisy.Count == 0) return alpha;
+
+        OrderMovesInPlace(noisy, bufIdx, phase);
+
         for (int i = 0; i < noisy.Count; i++)
         {
             ChessMove move = noisy[i];
             if (move.IsPromotion && move.Promotion != PieceType.Queen) continue;
 
             board.MakeMoveFast(move);
-            int score = -QuiescenceNegamax(board, -beta, -alpha, qDepthLeft - 1, phase, ct);
+            int score = -QuiescenceNegamax(board, -beta, -alpha, qDepthLeft - 1, ply + 1, phase, ct);
             board.UndoMoveFast();
 
             if (score >= beta) return beta;
@@ -273,13 +292,22 @@ public sealed class ChessAI
         return alpha;
     }
 
-    private List<ChessMove> OrderMoves(List<ChessMove> moves, int ply, GamePhase phase)
+    private void OrderMovesInPlace(List<ChessMove> moves, int ply, GamePhase phase)
     {
-        string? k0 = ply < _killerMoves.GetLength(0) ? _killerMoves[ply, 0] : null;
-        string? k1 = ply < _killerMoves.GetLength(0) ? _killerMoves[ply, 1] : null;
+        int count = moves.Count;
+        if (count <= 1) return;
 
-        var scored = new (ChessMove Move, int Priority)[moves.Count];
-        for (int i = 0; i < moves.Count; i++)
+        int k0 = ply < MaxSearchPlies ? _killerMoves[ply, 0] : 0;
+        int k1 = ply < MaxSearchPlies ? _killerMoves[ply, 1] : 0;
+
+        int[] priorities = _priorityBuffers[ply];
+        if (priorities.Length < count)
+        {
+            priorities = new int[count];
+            _priorityBuffers[ply] = priorities;
+        }
+
+        for (int i = 0; i < count; i++)
         {
             ChessMove m = moves[i];
             int priority = 0;
@@ -296,37 +324,47 @@ public sealed class ChessAI
                 priority += 9000 + ChessEvaluators.GetPieceValue(m.Promotion);
             }
 
-            if (!m.IsCapture && (k0 != null || k1 != null))
+            if (!m.IsCapture && (k0 != 0 || k1 != 0))
             {
-                string key = m.FromSquare + m.ToSquare;
-                if (key == k0 || key == k1) priority += 4500;
+                int packed = PackMove(m);
+                if (packed == k0 || packed == k1) priority += 4500;
             }
 
             if (m.IsCastle) priority += 1800;
 
-            if (CenterSquares.Contains(m.To))
+            if (CenterSquareTable[m.To])
                 priority += 260;
-            else if (ExtendedCenterSquares.Contains(m.To) && (m.Piece == PieceType.Knight || m.Piece == PieceType.Bishop))
+            else if (ExtendedCenterTable[m.To] && (m.Piece == PieceType.Knight || m.Piece == PieceType.Bishop))
                 priority += 180;
 
             if (m.Piece == PieceType.Rook && !m.IsCapture && phase == GamePhase.Opening)
                 priority -= 500;
 
-            scored[i] = (m, priority);
+            priorities[i] = priority;
         }
 
-        Array.Sort(scored, (a, b) => b.Priority.CompareTo(a.Priority));
-
-        var result = new List<ChessMove>(moves.Count);
-        for (int i = 0; i < scored.Length; i++) result.Add(scored[i].Move);
-        return result;
+        // Insertion sort descending (fast for 20-45 chess moves, zero allocations)
+        for (int i = 1; i < count; i++)
+        {
+            int keyP = priorities[i];
+            ChessMove keyM = moves[i];
+            int j = i - 1;
+            while (j >= 0 && priorities[j] < keyP)
+            {
+                priorities[j + 1] = priorities[j];
+                moves[j + 1] = moves[j];
+                j--;
+            }
+            priorities[j + 1] = keyP;
+            moves[j + 1] = keyM;
+        }
     }
 
     private int ComputeRootMoveBonus(ChessBoard boardAfterMove, ChessMove move, PieceColor aiColor, GamePhase phase)
     {
         int adjustment = 0;
 
-        int repCount = CountPositionRepetitions(boardAfterMove);
+        int repCount = CountPositionRepetitions(boardAfterMove.ComputePositionHash());
         if (repCount >= 1)
         {
             adjustment -= 220 * repCount;
@@ -335,7 +373,9 @@ public sealed class ChessAI
         MoveLogEntry? prevAiMove = aiColor == PieceColor.White ? _lastWhiteMove : _lastBlackMove;
         if (prevAiMove != null && !move.IsCapture && !boardAfterMove.IsInCheck())
         {
-            if (move.Piece == prevAiMove.Piece && move.FromSquare == prevAiMove.To && move.ToSquare == prevAiMove.From)
+            int prevFrom = SquareUtil.AlgebraicToIndex(prevAiMove.From);
+            int prevTo = SquareUtil.AlgebraicToIndex(prevAiMove.To);
+            if (move.Piece == prevAiMove.Piece && move.From == prevTo && move.To == prevFrom)
             {
                 adjustment -= 240;
             }
@@ -370,13 +410,12 @@ public sealed class ChessAI
         return adjustment;
     }
 
-    private int CountPositionRepetitions(ChessBoard board)
+    private int CountPositionRepetitions(ulong hash)
     {
-        string key = board.GetPositionKey();
         int count = 0;
-        for (int i = 0; i < _positionHistory.Count; i++)
+        for (int i = 0; i < _positionHashes.Length; i++)
         {
-            if (_positionHistory[i] == key) count++;
+            if (_positionHashes[i] == hash) count++;
         }
         return count;
     }

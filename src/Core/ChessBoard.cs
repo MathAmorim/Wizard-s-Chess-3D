@@ -228,6 +228,27 @@ public sealed class ChessBoard
     }
 
     /// <summary>
+    /// Fast zero-allocation 64-bit position hash (piece placement + active color + castling rights).
+    /// Used by the AI engine to detect repetitions without allocating FEN strings.
+    /// </summary>
+    public ulong ComputePositionHash()
+    {
+        ulong hash = 14695981039346656037UL;
+        for (int sq = 0; sq < 64; sq++)
+        {
+            Piece p = _squares[sq];
+            byte code = (byte)(((byte)p.Type) | (((byte)p.Color) << 4));
+            hash ^= code;
+            hash *= 1099511628211UL;
+        }
+        hash ^= (byte)Turn;
+        hash *= 1099511628211UL;
+        hash ^= (byte)Castling;
+        hash *= 1099511628211UL;
+        return hash;
+    }
+
+    /// <summary>
     /// Opening book key: piece placement + active color.
     /// </summary>
     public string GetBookKey()
@@ -342,6 +363,27 @@ public sealed class ChessBoard
     }
 
     public bool IsInCheck() => IsInCheck(Turn);
+
+    public void GenerateLegalMovesInto(List<ChessMove> destination, List<ChessMove> scratchPseudo, bool capturesOrPromotionsOnly = false)
+    {
+        destination.Clear();
+        scratchPseudo.Clear();
+        GeneratePseudoLegalMoves(scratchPseudo, capturesOrPromotionsOnly);
+
+        PieceColor mover = Turn;
+        for (int i = 0; i < scratchPseudo.Count; i++)
+        {
+            ChessMove m = scratchPseudo[i];
+            MakeMoveInternal(m, trackPositionKey: false);
+            bool inCheck = IsInCheck(mover);
+            UndoMoveInternal(trackPositionKey: false);
+
+            if (!inCheck)
+            {
+                destination.Add(m);
+            }
+        }
+    }
 
     public List<ChessMove> GenerateLegalMoves(bool capturesOrPromotionsOnly = false, bool computeSan = false)
     {
