@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Godot;
@@ -42,6 +44,8 @@ public partial class GameController : Node3D
     private int _capturedWhiteCount;
     private int _capturedBlackCount;
     private DisplayScreenMode _displayMode = DisplayScreenMode.Windowed;
+    private UserSettings _settings = new();
+    private FileDialog? _savePgnDialog;
 
     private string? _selectedSquare;
     private List<ChessMove> _validMoves = new();
@@ -82,6 +86,12 @@ public partial class GameController : Node3D
 
     public override void _Ready()
     {
+        // Load persisted user settings
+        _settings = SettingsManager.Load();
+        _aiDifficulty = _settings.Difficulty;
+        string initDepth = _aiDifficulty == AiDifficulty.Easy ? "1" : (_aiDifficulty == AiDifficulty.Medium ? "3+Q" : "4+Q");
+        _lastTelemetry = new AiTelemetry(initDepth, 0, 0);
+
         // Random 50/50 side assignment
         bool startAsWhite = _rng.NextDouble() < 0.5;
         _whiteIsAi = !startAsWhite;
@@ -106,6 +116,10 @@ public partial class GameController : Node3D
 
         _audio = new CathedralAudio { Name = "CathedralAudio" };
         AddChild(_audio);
+        _audio.Enabled = _settings.AudioEnabled;
+        _audio.SetMasterVolume(_settings.MasterVolume);
+        _audio.SetAmbientVolume(_settings.AmbientVolume);
+        _audio.SetSfxVolume(_settings.SfxVolume);
 
         _cameraCtrl = new OrbitCameraController { Name = "OrbitCamera" };
         AddChild(_cameraCtrl);
@@ -117,9 +131,10 @@ public partial class GameController : Node3D
 
         _positionHistory.Add(_board.ComputePositionHash());
         SyncPiecesWithBoard();
-        ApplyDisplayMode(DisplayScreenMode.Windowed, showFeedback: false);
+        ApplyDisplayMode(_settings.ScreenMode, showFeedback: false, save: false);
+        _hud.SetDisplayToggles(_settings.ShowFps, _settings.ShowHints);
         _hud.SetCameraLabel(_cameraCtrl.CurrentPresetName);
-        _hud.SetSoundEnabled(_audio.Enabled);
+        _hud.SetSoundEnabled(_audio.Enabled && _audio.MasterVolume > 0.001f);
         _hud.SetAudioSliders(_audio.MasterVolume, _audio.AmbientVolume, _audio.SfxVolume);
         _hud.RenderMoveLog(_moveLog, ChessEvaluators.DetectGamePhase(_board, _moveLog.Count));
         UpdateHudStatus();
@@ -145,7 +160,9 @@ public partial class GameController : Node3D
         _hud.SoundToggled += () =>
         {
             _audio.Enabled = !_audio.Enabled;
-            _hud.SetSoundEnabled(_audio.Enabled);
+            _settings.AudioEnabled = _audio.Enabled;
+            SettingsManager.Save(_settings);
+            _hud.SetSoundEnabled(_audio.Enabled && _audio.MasterVolume > 0.001f);
             if (_audio.Enabled) _audio.PlaySelect();
         };
         _hud.ResetRequested += () =>
@@ -160,23 +177,45 @@ public partial class GameController : Node3D
         };
         _hud.DisplayModeChanged += (mode) =>
         {
-            ApplyDisplayMode(mode, showFeedback: true);
+            ApplyDisplayMode(mode, showFeedback: true, save: true);
             _audio.PlaySelect();
+        };
+        _hud.ShowFpsToggled += (enabled) =>
+        {
+            _settings.ShowFps = enabled;
+            SettingsManager.Save(_settings);
+        };
+        _hud.ShowHintsToggled += (enabled) =>
+        {
+            _settings.ShowHints = enabled;
+            SettingsManager.Save(_settings);
         };
         _hud.MasterVolumeChanged += (v) =>
         {
             _audio.SetMasterVolume(v);
+            _settings.MasterVolume = v;
+            SettingsManager.Save(_settings);
             _hud.SetSoundEnabled(_audio.Enabled && v > 0.001f);
         };
-        _hud.AmbientVolumeChanged += (v) => _audio.SetAmbientVolume(v);
-        _hud.SfxVolumeChanged += (v) => _audio.SetSfxVolume(v);
+        _hud.AmbientVolumeChanged += (v) =>
+        {
+            _audio.SetAmbientVolume(v);
+            _settings.AmbientVolume = v;
+            SettingsManager.Save(_settings);
+        };
+        _hud.SfxVolumeChanged += (v) =>
+        {
+            _audio.SetSfxVolume(v);
+            _settings.SfxVolume = v;
+            SettingsManager.Save(_settings);
+        };
         _hud.CopyPgnRequested += () =>
         {
             if (_moveLog.Count == 0) return;
-            string pgn = ChessBoard.BuildPgn(_moveLog);
-            DisplayServer.ClipboardSet(pgn);
+            DisplayServer.ClipboardSet(BuildFullPgn());
             _audio.PlaySelect();
         };
+        _hud.SavePgnRequested += OpenSavePgnDialog;
         _hud.MoveLogHovered += (fromSq, toSq) => _board3D.ShowLogHoverHighlights(fromSq, toSq);
         _hud.MoveLogHoverExited += () => _board3D.ClearLogHoverHighlights();
         _hud.MoveLogClicked += (fromSq, toSq) =>
@@ -232,6 +271,8 @@ public partial class GameController : Node3D
     {
         if (_aiDifficulty == level) return;
         _aiDifficulty = level;
+        _settings.Difficulty = level;
+        SettingsManager.Save(_settings);
         string depthLabel = level == AiDifficulty.Easy ? "1" : (level == AiDifficulty.Medium ? "3+Q" : "4+Q");
         _lastTelemetry = new AiTelemetry(depthLabel, 0, 0);
         UpdateHudStatus();
@@ -275,6 +316,7 @@ public partial class GameController : Node3D
         }
 
         ClearSelection();
+        _hud.HideGameOver();
         _board3D.ClearLogHoverHighlights();
         _shatterSystem.ClearAll();
         SyncPiecesWithBoard();
@@ -306,6 +348,7 @@ public partial class GameController : Node3D
         CancelAi();
         _activeAnim = null;
         ClearSelection();
+        _hud.HideGameOver();
         _board3D.ClearLogHoverHighlights();
         _shatterSystem.ClearAll();
 
@@ -567,6 +610,16 @@ public partial class GameController : Node3D
         if (_board.IsGameOver())
         {
             _audio.PlayVictory();
+            GameOverInfo info = BuildGameOverInfo();
+            int session = _gameSessionId;
+            var timer = GetTree().CreateTimer(0.55);
+            timer.Timeout += () =>
+            {
+                if (_gameSessionId == session && IsInsideTree())
+                {
+                    _hud.ShowGameOver(info);
+                }
+            };
             return;
         }
 
@@ -576,10 +629,159 @@ public partial class GameController : Node3D
         }
     }
 
-    private void ApplyDisplayMode(DisplayScreenMode mode, bool showFeedback)
+    private GameOverInfo BuildGameOverInfo()
+    {
+        if (_board.IsCheckmate())
+        {
+            PieceColor winner = _board.Turn.Opposite();
+            string winnerName = winner == PieceColor.White ? "Mármore (Brancas)" : "Obsidiana (Pretas)";
+
+            if (IsSinglePlayerVsAi())
+            {
+                bool winnerIsAi = winner == PieceColor.White ? _whiteIsAi : _blackIsAi;
+                if (winnerIsAi)
+                {
+                    return new GameOverInfo(
+                        GameOverOutcome.Defeat,
+                        "DERROTA",
+                        $"Xeque-mate • {winnerName} (IA) venceu a partida.",
+                        _moveLog.Count,
+                        _capturedWhiteCount,
+                        _capturedBlackCount);
+                }
+
+                return new GameOverInfo(
+                    GameOverOutcome.Victory,
+                    "VITÓRIA!",
+                    $"Xeque-mate • Você venceu com {winnerName}!",
+                    _moveLog.Count,
+                    _capturedWhiteCount,
+                    _capturedBlackCount);
+            }
+
+            return new GameOverInfo(
+                GameOverOutcome.Victory,
+                "XEQUE-MATE!",
+                $"{winnerName} venceu a partida!",
+                _moveLog.Count,
+                _capturedWhiteCount,
+                _capturedBlackCount);
+        }
+
+        string drawReason = _board.IsStalemate()
+            ? "Afogamento (Stalemate)"
+            : _board.IsThreefoldRepetition()
+                ? "Repetição Tríplice"
+                : _board.IsFiftyMoveDraw()
+                    ? "Regra dos 50 Lances"
+                    : "Material Insuficiente";
+
+        return new GameOverInfo(
+            GameOverOutcome.Draw,
+            "EMPATE",
+            $"Partida empatada por {drawReason}.",
+            _moveLog.Count,
+            _capturedWhiteCount,
+            _capturedBlackCount);
+    }
+
+    private string BuildFullPgn()
+    {
+        string diffName = _aiDifficulty switch
+        {
+            AiDifficulty.Easy => "Fácil",
+            AiDifficulty.Medium => "Médio",
+            _ => "Mestre"
+        };
+        string whiteName = _whiteIsAi ? $"IA ({diffName})" : "Você (Mármore)";
+        string blackName = _blackIsAi ? $"IA ({diffName})" : "Você (Obsidiana)";
+
+        string result = "*";
+        if (_board.IsCheckmate())
+            result = _board.Turn == PieceColor.White ? "0-1" : "1-0";
+        else if (_board.IsDraw())
+            result = "1/2-1/2";
+
+        string moves = ChessBoard.BuildPgn(_moveLog);
+        var sb = new StringBuilder();
+        sb.AppendLine("[Event \"Wizard's Chess 3D\"]");
+        sb.AppendLine("[Site \"Gothic Cathedral\"]");
+        sb.AppendLine($"[Date \"{DateTime.Now:yyyy.MM.dd}\"]");
+        sb.AppendLine($"[White \"{whiteName}\"]");
+        sb.AppendLine($"[Black \"{blackName}\"]");
+        sb.AppendLine($"[Result \"{result}\"]");
+        sb.AppendLine();
+        sb.AppendLine(string.IsNullOrEmpty(moves) ? result : $"{moves} {result}");
+        return sb.ToString();
+    }
+
+    private void OpenSavePgnDialog()
+    {
+        if (_moveLog.Count == 0)
+        {
+            _hud.ShowToast("Nenhum lance registrado para exportar.");
+            return;
+        }
+
+        if (_savePgnDialog == null)
+        {
+            _savePgnDialog = new FileDialog
+            {
+                Title = "Salvar Partida em PGN",
+                FileMode = FileDialog.FileModeEnum.SaveFile,
+                Access = FileDialog.AccessEnum.Filesystem,
+                UseNativeDialog = true,
+                Filters = new[] { "*.pgn ; Arquivos PGN de Xadrez" }
+            };
+            _savePgnDialog.FileSelected += OnSavePgnFileSelected;
+            _savePgnDialog.Canceled += RestoreMouseModeAfterDialog;
+            AddChild(_savePgnDialog);
+        }
+
+        if (_displayMode == DisplayScreenMode.ExclusiveFullscreen)
+        {
+            Input.MouseMode = Input.MouseModeEnum.Visible;
+        }
+
+        _savePgnDialog.CurrentFile = $"wizards_chess_{DateTime.Now:yyyyMMdd_HHmmss}.pgn";
+        _savePgnDialog.PopupCentered(new Vector2I(640, 440));
+    }
+
+    private void OnSavePgnFileSelected(string path)
+    {
+        RestoreMouseModeAfterDialog();
+        try
+        {
+            if (!path.EndsWith(".pgn", StringComparison.OrdinalIgnoreCase))
+                path += ".pgn";
+            File.WriteAllText(path, BuildFullPgn(), Encoding.UTF8);
+            _hud.ShowToast($"Partida salva em {Path.GetFileName(path)}");
+            _audio.PlaySelect();
+        }
+        catch (Exception ex)
+        {
+            _hud.ShowToast($"Erro ao salvar arquivo: {ex.Message}");
+        }
+    }
+
+    private void RestoreMouseModeAfterDialog()
+    {
+        if (DisplayServer.GetName() != "headless" && _displayMode == DisplayScreenMode.ExclusiveFullscreen)
+        {
+            Input.MouseMode = Input.MouseModeEnum.Confined;
+        }
+    }
+
+    private void ApplyDisplayMode(DisplayScreenMode mode, bool showFeedback, bool save = true)
     {
         _displayMode = mode;
         _hud.SetDisplayModeHighlight(mode);
+
+        if (save)
+        {
+            _settings.ScreenMode = mode;
+            SettingsManager.Save(_settings);
+        }
 
         if (DisplayServer.GetName() != "headless")
         {
@@ -689,7 +891,7 @@ public partial class GameController : Node3D
                 GetViewport().SetInputAsHandled();
                 return;
             }
-            if (_hud.IsPauseMenuOpen) return;
+            if (_hud.IsPauseMenuOpen || _hud.IsGameOverOverlayOpen) return;
             if (keyEvent.Keycode == Key.Z && (keyEvent.CtrlPressed || keyEvent.MetaPressed))
             {
                 UndoMove();
@@ -698,7 +900,7 @@ public partial class GameController : Node3D
             }
         }
 
-        if (_hud.IsPauseMenuOpen) return;
+        if (_hud.IsPauseMenuOpen || _hud.IsGameOverOverlayOpen) return;
 
         if (@event is InputEventMouseButton mb)
         {

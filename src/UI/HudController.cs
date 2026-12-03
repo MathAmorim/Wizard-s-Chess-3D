@@ -13,6 +13,21 @@ public enum DisplayScreenMode
     ExclusiveFullscreen
 }
 
+public enum GameOverOutcome
+{
+    Victory,
+    Defeat,
+    Draw
+}
+
+public readonly record struct GameOverInfo(
+    GameOverOutcome Outcome,
+    string Title,
+    string Subtitle,
+    int TotalPlies,
+    int CapturedByWhite,
+    int CapturedByBlack);
+
 public partial class HudController : CanvasLayer
 {
     public event Action<PieceColor>? SideControllerToggled;
@@ -23,10 +38,13 @@ public partial class HudController : CanvasLayer
     public event Action? ResetRequested;
     public event Action? QuitRequested;
     public event Action<DisplayScreenMode>? DisplayModeChanged;
+    public event Action<bool>? ShowFpsToggled;
+    public event Action<bool>? ShowHintsToggled;
     public event Action<float>? MasterVolumeChanged;
     public event Action<float>? AmbientVolumeChanged;
     public event Action<float>? SfxVolumeChanged;
     public event Action? CopyPgnRequested;
+    public event Action? SavePgnRequested;
     public event Action<string, string>? MoveLogHovered;
     public event Action? MoveLogHoverExited;
     public event Action<string, string>? MoveLogClicked;
@@ -105,7 +123,19 @@ public partial class HudController : CanvasLayer
     private HSlider _sliderSfx = null!;
     private Label _lblSfxPct = null!;
 
+    // Game Over Overlay
+    private Control _gameOverOverlay = null!;
+    private PanelContainer _gameOverCard = null!;
+    private Label _gameOverIcon = null!;
+    private Label _gameOverTitle = null!;
+    private Label _gameOverSubtitle = null!;
+    private Label _gameOverStats = null!;
+    private Button _btnGameOverCopyPgn = null!;
+    private Button _btnShowResultFloating = null!;
+    private float _gameOverCopyResetTimer;
+
     public bool IsPauseMenuOpen => _escOverlay != null && _escOverlay.Visible;
+    public bool IsGameOverOverlayOpen => _gameOverOverlay != null && _gameOverOverlay.Visible;
 
     private bool _logPanelVisible = true;
     private bool _logCollapsed;
@@ -131,6 +161,7 @@ public partial class HudController : CanvasLayer
         BuildMoveLogCard(root);
         BuildToast(root);
         BuildBottomHint(root);
+        BuildGameOverOverlay(root);
         BuildEscAndSettings(root);
     }
 
@@ -259,6 +290,7 @@ public partial class HudController : CanvasLayer
         row.AddChild(controlsRow);
 
         _btnCtrlWhite = MakePillButton("⚪ Você", "Alternar controle das Brancas (Mármore) entre Você e IA");
+        _btnCtrlWhite.CustomMinimumSize = new Vector2(92f, 34f);
         _btnCtrlWhite.Pressed += () => SideControllerToggled?.Invoke(PieceColor.White);
         controlsRow.AddChild(_btnCtrlWhite);
 
@@ -268,22 +300,27 @@ public partial class HudController : CanvasLayer
         controlsRow.AddChild(vsLbl);
 
         _btnCtrlBlack = MakePillButton("🟣 IA", "Alternar controle das Pretas (Obsidiana) entre Você e IA");
+        _btnCtrlBlack.CustomMinimumSize = new Vector2(92f, 34f);
         _btnCtrlBlack.Pressed += () => SideControllerToggled?.Invoke(PieceColor.Black);
         controlsRow.AddChild(_btnCtrlBlack);
 
         _btnUndo = MakePillButton("↶ Voltar", "Voltar lance (Ctrl+Z)");
+        _btnUndo.CustomMinimumSize = new Vector2(94f, 34f);
         _btnUndo.Pressed += () => UndoRequested?.Invoke();
         controlsRow.AddChild(_btnUndo);
 
         _btnLogToggle = MakePillButton("📜 Lances (0)", "Mostrar / Ocultar Histórico de Lances");
+        _btnLogToggle.CustomMinimumSize = new Vector2(136f, 34f);
         _btnLogToggle.Pressed += ToggleLogPanel;
         controlsRow.AddChild(_btnLogToggle);
 
         _btnCamera = MakePillButton("🎥 Cathedral", "Alternar ângulo da câmera");
+        _btnCamera.CustomMinimumSize = new Vector2(156f, 34f);
         _btnCamera.Pressed += () => CameraCycleRequested?.Invoke();
         controlsRow.AddChild(_btnCamera);
 
         _btnSound = MakePillButton("🔊", "Ativar / Silenciar áudio geral");
+        _btnSound.CustomMinimumSize = new Vector2(42f, 34f);
         _btnSound.Pressed += () => SoundToggled?.Invoke();
         controlsRow.AddChild(_btnSound);
     }
@@ -499,6 +536,164 @@ public partial class HudController : CanvasLayer
         _hintPanel.AddChild(hintLbl);
     }
 
+    private void BuildGameOverOverlay(Control root)
+    {
+        // Floating pill shown while inspecting the finished board
+        _btnShowResultFloating = MakePillButton("🏆 Ver Resultado", "Reabrir tela de finalização da partida", accentAmber: true);
+        _btnShowResultFloating.Visible = false;
+        _btnShowResultFloating.AnchorLeft = 0.5f;
+        _btnShowResultFloating.AnchorRight = 0.5f;
+        _btnShowResultFloating.AnchorTop = 0f;
+        _btnShowResultFloating.AnchorBottom = 0f;
+        _btnShowResultFloating.OffsetLeft = -95f;
+        _btnShowResultFloating.OffsetRight = 95f;
+        _btnShowResultFloating.OffsetTop = 82f;
+        _btnShowResultFloating.OffsetBottom = 118f;
+        _btnShowResultFloating.Pressed += () =>
+        {
+            _gameOverOverlay.Visible = true;
+            _btnShowResultFloating.Visible = false;
+        };
+        root.AddChild(_btnShowResultFloating);
+
+        _gameOverOverlay = new ColorRect
+        {
+            Name = "GameOverOverlay",
+            Color = new Color(0.03f, 0.03f, 0.06f, 0.72f),
+            Visible = false,
+            MouseFilter = Control.MouseFilterEnum.Stop
+        };
+        _gameOverOverlay.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+        root.AddChild(_gameOverOverlay);
+
+        var center = new CenterContainer();
+        center.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+        _gameOverOverlay.AddChild(center);
+
+        _gameOverCard = new PanelContainer
+        {
+            CustomMinimumSize = new Vector2(430f, 0f)
+        };
+        _gameOverCard.AddThemeStyleboxOverride("panel", MakeGlassStyle(24, new Color(0.10f, 0.10f, 0.14f, 0.96f), Color.FromHtml("#fbbf24")));
+        center.AddChild(_gameOverCard);
+
+        var margin = new MarginContainer();
+        margin.AddThemeConstantOverride("margin_left", 28);
+        margin.AddThemeConstantOverride("margin_right", 28);
+        margin.AddThemeConstantOverride("margin_top", 24);
+        margin.AddThemeConstantOverride("margin_bottom", 24);
+        _gameOverCard.AddChild(margin);
+
+        var vbox = new VBoxContainer();
+        vbox.AddThemeConstantOverride("separation", 12);
+        margin.AddChild(vbox);
+
+        _gameOverIcon = new Label
+        {
+            Text = "🏆",
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        _gameOverIcon.AddThemeFontSizeOverride("font_size", 42);
+        vbox.AddChild(_gameOverIcon);
+
+        _gameOverTitle = new Label
+        {
+            Text = "XEQUE-MATE!",
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        _gameOverTitle.AddThemeFontSizeOverride("font_size", 24);
+        _gameOverTitle.AddThemeColorOverride("font_color", Color.FromHtml("#fde68a"));
+        vbox.AddChild(_gameOverTitle);
+
+        _gameOverSubtitle = new Label
+        {
+            Text = "Mármore (Brancas) venceu a partida!",
+            HorizontalAlignment = HorizontalAlignment.Center,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart
+        };
+        _gameOverSubtitle.AddThemeFontSizeOverride("font_size", 14);
+        _gameOverSubtitle.AddThemeColorOverride("font_color", Color.FromHtml("#e7e5e4"));
+        vbox.AddChild(_gameOverSubtitle);
+
+        _gameOverStats = new Label
+        {
+            Text = "0 lances  •  ⚪ 0  •  🟣 0",
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        _gameOverStats.AddThemeFontSizeOverride("font_size", 13);
+        _gameOverStats.AddThemeColorOverride("font_color", Color.FromHtml("#a8a29e"));
+        vbox.AddChild(_gameOverStats);
+
+        vbox.AddChild(new HSeparator());
+
+        // Row: Copy PGN + Save .PGN file
+        var exportRow = new HBoxContainer();
+        exportRow.AddThemeConstantOverride("separation", 8);
+        vbox.AddChild(exportRow);
+
+        _btnGameOverCopyPgn = MakeMenuButton("📋  Copiar PGN", new Color(1f, 1f, 1f, 0.08f), new Color(1f, 1f, 1f, 0.18f), Color.FromHtml("#f5f5f4"));
+        _btnGameOverCopyPgn.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        _btnGameOverCopyPgn.Pressed += () =>
+        {
+            CopyPgnRequested?.Invoke();
+            _btnGameOverCopyPgn.Text = "✓  Copiado!";
+            _gameOverCopyResetTimer = 1.8f;
+        };
+        exportRow.AddChild(_btnGameOverCopyPgn);
+
+        var btnSavePgn = MakeMenuButton("💾  Salvar .PGN", new Color(0.38f, 0.65f, 0.98f, 0.18f), new Color(0.58f, 0.77f, 0.99f, 0.45f), Color.FromHtml("#e0f2fe"));
+        btnSavePgn.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        btnSavePgn.Pressed += () => SavePgnRequested?.Invoke();
+        exportRow.AddChild(btnSavePgn);
+
+        var btnInspect = MakeMenuButton("👁  Olhar Tabuleiro", new Color(1f, 1f, 1f, 0.08f), new Color(1f, 1f, 1f, 0.18f), Color.FromHtml("#f5f5f4"));
+        btnInspect.Pressed += () =>
+        {
+            _gameOverOverlay.Visible = false;
+            _btnShowResultFloating.Visible = true;
+        };
+        vbox.AddChild(btnInspect);
+
+        var btnRestart = MakeMenuButton("↻  Reiniciar Partida", new Color(0.98f, 0.75f, 0.14f, 0.22f), new Color(0.99f, 0.83f, 0.30f, 0.50f), Color.FromHtml("#fde68a"));
+        btnRestart.Pressed += () =>
+        {
+            HideGameOver();
+            ResetRequested?.Invoke();
+        };
+        vbox.AddChild(btnRestart);
+    }
+
+    public void ShowGameOver(GameOverInfo info)
+    {
+        Color accent = info.Outcome switch
+        {
+            GameOverOutcome.Victory => Color.FromHtml("#fbbf24"),
+            GameOverOutcome.Defeat => Color.FromHtml("#f43f5e"),
+            _ => Color.FromHtml("#38bdf8")
+        };
+
+        _gameOverIcon.Text = info.Outcome switch
+        {
+            GameOverOutcome.Victory => "🏆",
+            GameOverOutcome.Defeat => "💀",
+            _ => "⚖"
+        };
+        _gameOverTitle.Text = info.Title;
+        _gameOverTitle.AddThemeColorOverride("font_color", accent);
+        _gameOverSubtitle.Text = info.Subtitle;
+        _gameOverStats.Text = $"{info.TotalPlies} lances  •  ⚪ {info.CapturedByWhite} despedaçadas  •  🟣 {info.CapturedByBlack} despedaçadas";
+        _gameOverCard.AddThemeStyleboxOverride("panel", MakeGlassStyle(24, new Color(0.10f, 0.10f, 0.14f, 0.96f), accent));
+
+        _btnShowResultFloating.Visible = false;
+        _gameOverOverlay.Visible = true;
+    }
+
+    public void HideGameOver()
+    {
+        if (_gameOverOverlay != null) _gameOverOverlay.Visible = false;
+        if (_btnShowResultFloating != null) _btnShowResultFloating.Visible = false;
+    }
+
     private void BuildEscAndSettings(Control root)
     {
         _escOverlay = new ColorRect
@@ -687,7 +882,11 @@ public partial class HudController : CanvasLayer
         };
         _chkShowFps.AddThemeFontSizeOverride("font_size", 14);
         _chkShowFps.AddThemeColorOverride("font_color", Color.FromHtml("#f5f5f4"));
-        _chkShowFps.Toggled += (pressed) => _fpsPanel.Visible = pressed;
+        _chkShowFps.Toggled += (pressed) =>
+        {
+            _fpsPanel.Visible = pressed;
+            ShowFpsToggled?.Invoke(pressed);
+        };
         screenBox.AddChild(_chkShowFps);
 
         _chkShowHints = new CheckButton
@@ -698,7 +897,11 @@ public partial class HudController : CanvasLayer
         };
         _chkShowHints.AddThemeFontSizeOverride("font_size", 14);
         _chkShowHints.AddThemeColorOverride("font_color", Color.FromHtml("#f5f5f4"));
-        _chkShowHints.Toggled += (pressed) => _hintPanel.Visible = pressed;
+        _chkShowHints.Toggled += (pressed) =>
+        {
+            _hintPanel.Visible = pressed;
+            ShowHintsToggled?.Invoke(pressed);
+        };
         screenBox.AddChild(_chkShowHints);
 
         // --- TAB 1: JOGO ---
@@ -855,6 +1058,20 @@ public partial class HudController : CanvasLayer
         StyleActiveButton(_btnModeFullscreen, mode == DisplayScreenMode.ExclusiveFullscreen, false);
     }
 
+    public void SetDisplayToggles(bool showFps, bool showHints)
+    {
+        if (_chkShowFps != null)
+        {
+            _chkShowFps.SetPressedNoSignal(showFps);
+            _fpsPanel.Visible = showFps;
+        }
+        if (_chkShowHints != null)
+        {
+            _chkShowHints.SetPressedNoSignal(showHints);
+            _hintPanel.Visible = showHints;
+        }
+    }
+
     public void SetAudioSliders(float master, float ambient, float sfx)
     {
         if (_sliderMaster == null) return;
@@ -923,9 +1140,14 @@ public partial class HudController : CanvasLayer
         _capturedByWhiteLabel.Text = $"⚪ {capturedWhiteCount}";
         _capturedByBlackLabel.Text = $"🟣 {capturedBlackCount}";
 
-        double pawnEval = telemetry.Score / 100.0;
-        string signedEval = telemetry.Score > 0 ? $"+{pawnEval:0.0}" : $"{pawnEval:0.0}";
-        _telemetryLabel.Text = $"IA: d={telemetry.Depth} • {telemetry.Nodes} nós • {signedEval}";
+        bool hasAnyAi = whiteIsAi || blackIsAi;
+        _telemetryLabel.Visible = hasAnyAi;
+        if (hasAnyAi)
+        {
+            double pawnEval = telemetry.Score / 100.0;
+            string signedEval = telemetry.Score > 0 ? $"+{pawnEval:0.0}" : $"{pawnEval:0.0}";
+            _telemetryLabel.Text = $"IA: d={telemetry.Depth} • {telemetry.Nodes} nós • {signedEval}";
+        }
 
         _btnCtrlWhite.Text = whiteIsAi ? "⚪ IA" : "⚪ Você";
         _btnCtrlBlack.Text = blackIsAi ? "🟣 IA" : "🟣 Você";
@@ -1160,6 +1382,13 @@ public partial class HudController : CanvasLayer
             if (_pgnResetTimer <= 0f) _btnCopyPgn.Text = "📋 PGN";
         }
 
+        if (_gameOverCopyResetTimer > 0f)
+        {
+            _gameOverCopyResetTimer -= dt;
+            if (_gameOverCopyResetTimer <= 0f && _btnGameOverCopyPgn != null)
+                _btnGameOverCopyPgn.Text = "📋  Copiar PGN";
+        }
+
         if (_fpsPanel != null && _fpsPanel.Visible)
         {
             _fpsAccum += dt;
@@ -1201,7 +1430,9 @@ public partial class HudController : CanvasLayer
         btn.AddThemeStyleboxOverride("normal", MakeGlassStyle(16, bg, border));
         btn.AddThemeStyleboxOverride("hover", MakeGlassStyle(16, new Color(1f, 1f, 1f, 0.16f), border));
         btn.AddThemeStyleboxOverride("pressed", MakeGlassStyle(16, new Color(1f, 1f, 1f, 0.22f), border));
+        btn.AddThemeStyleboxOverride("disabled", MakeGlassStyle(16, new Color(bg.R, bg.G, bg.B, bg.A * 0.55f), new Color(border.R, border.G, border.B, border.A * 0.55f)));
         btn.AddThemeColorOverride("font_color", accentAmber ? Color.FromHtml("#fde68a") : Color.FromHtml("#f5f5f4"));
+        btn.AddThemeColorOverride("font_disabled_color", new Color(0.95f, 0.95f, 0.94f, 0.55f));
         return btn;
     }
 
@@ -1209,17 +1440,23 @@ public partial class HudController : CanvasLayer
     {
         if (activeAmber)
         {
-            btn.AddThemeStyleboxOverride("normal", MakeGlassStyle(16, new Color(0.98f, 0.75f, 0.14f, 0.24f), new Color(0.99f, 0.83f, 0.30f, 0.50f)));
+            var st = MakeGlassStyle(16, new Color(0.98f, 0.75f, 0.14f, 0.24f), new Color(0.99f, 0.83f, 0.30f, 0.50f));
+            btn.AddThemeStyleboxOverride("normal", st);
+            btn.AddThemeStyleboxOverride("disabled", st);
             btn.AddThemeColorOverride("font_color", Color.FromHtml("#fde68a"));
         }
         else if (activePurple)
         {
-            btn.AddThemeStyleboxOverride("normal", MakeGlassStyle(16, new Color(0.66f, 0.33f, 0.97f, 0.22f), new Color(0.75f, 0.52f, 0.99f, 0.45f)));
+            var st = MakeGlassStyle(16, new Color(0.66f, 0.33f, 0.97f, 0.22f), new Color(0.75f, 0.52f, 0.99f, 0.45f));
+            btn.AddThemeStyleboxOverride("normal", st);
+            btn.AddThemeStyleboxOverride("disabled", st);
             btn.AddThemeColorOverride("font_color", Color.FromHtml("#e9d5ff"));
         }
         else
         {
-            btn.AddThemeStyleboxOverride("normal", MakeGlassStyle(16, new Color(1f, 1f, 1f, 0.07f), new Color(1f, 1f, 1f, 0.15f)));
+            var st = MakeGlassStyle(16, new Color(1f, 1f, 1f, 0.07f), new Color(1f, 1f, 1f, 0.15f));
+            btn.AddThemeStyleboxOverride("normal", st);
+            btn.AddThemeStyleboxOverride("disabled", st);
             btn.AddThemeColorOverride("font_color", Color.FromHtml("#e7e5e4"));
         }
     }
