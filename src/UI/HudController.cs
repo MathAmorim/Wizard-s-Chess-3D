@@ -34,7 +34,6 @@ public partial class HudController : CanvasLayer
     public event Action<AiDifficulty>? DifficultyChanged;
     public event Action? UndoRequested;
     public event Action? CameraCycleRequested;
-    public event Action? SoundToggled;
     public event Action? ResetRequested;
     public event Action? QuitRequested;
     public event Action<DisplayScreenMode>? DisplayModeChanged;
@@ -63,7 +62,6 @@ public partial class HudController : CanvasLayer
     private Button _btnUndo = null!;
     private Button _btnLogToggle = null!;
     private Button _btnCamera = null!;
-    private Button _btnSound = null!;
 
     // FPS Counter & Bottom Hint
     private PanelContainer _fpsPanel = null!;
@@ -318,11 +316,6 @@ public partial class HudController : CanvasLayer
         _btnCamera.CustomMinimumSize = new Vector2(156f, 34f);
         _btnCamera.Pressed += () => CameraCycleRequested?.Invoke();
         controlsRow.AddChild(_btnCamera);
-
-        _btnSound = MakePillButton("🔊", "Ativar / Silenciar áudio geral");
-        _btnSound.CustomMinimumSize = new Vector2(42f, 34f);
-        _btnSound.Pressed += () => SoundToggled?.Invoke();
-        controlsRow.AddChild(_btnSound);
     }
 
     private void BuildFpsCounter(Control root)
@@ -1119,11 +1112,6 @@ public partial class HudController : CanvasLayer
     public void SetCameraLabel(string presetName)
     {
         _btnCamera.Text = $"🎥 {presetName}";
-    }
-
-    public void SetSoundEnabled(bool enabled)
-    {
-        _btnSound.Text = enabled ? "🔊" : "🔇";
     }
 
     public void UpdateStatus(

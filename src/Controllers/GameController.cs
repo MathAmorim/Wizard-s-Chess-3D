@@ -134,7 +134,6 @@ public partial class GameController : Node3D
         ApplyDisplayMode(_settings.ScreenMode, showFeedback: false, save: false);
         _hud.SetDisplayToggles(_settings.ShowFps, _settings.ShowHints);
         _hud.SetCameraLabel(_cameraCtrl.CurrentPresetName);
-        _hud.SetSoundEnabled(_audio.Enabled && _audio.MasterVolume > 0.001f);
         _hud.SetAudioSliders(_audio.MasterVolume, _audio.AmbientVolume, _audio.SfxVolume);
         _hud.RenderMoveLog(_moveLog, ChessEvaluators.DetectGamePhase(_board, _moveLog.Count));
         UpdateHudStatus();
@@ -156,14 +155,6 @@ public partial class GameController : Node3D
             string name = _cameraCtrl.CyclePreset(PlayerControlsBlackOnly());
             _hud.SetCameraLabel(name);
             _audio.PlaySelect();
-        };
-        _hud.SoundToggled += () =>
-        {
-            _audio.Enabled = !_audio.Enabled;
-            _settings.AudioEnabled = _audio.Enabled;
-            SettingsManager.Save(_settings);
-            _hud.SetSoundEnabled(_audio.Enabled && _audio.MasterVolume > 0.001f);
-            if (_audio.Enabled) _audio.PlaySelect();
         };
         _hud.ResetRequested += () =>
         {
@@ -195,7 +186,6 @@ public partial class GameController : Node3D
             _audio.SetMasterVolume(v);
             _settings.MasterVolume = v;
             SettingsManager.Save(_settings);
-            _hud.SetSoundEnabled(_audio.Enabled && v > 0.001f);
         };
         _hud.AmbientVolumeChanged += (v) =>
         {
