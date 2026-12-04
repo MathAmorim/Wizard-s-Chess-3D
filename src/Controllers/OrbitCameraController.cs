@@ -20,6 +20,7 @@ public partial class OrbitCameraController : Node3D
     public int PresetIndex { get; private set; }
     public string CurrentPresetName => Presets[PresetIndex].Name;
     public bool IsFreeCam => Presets[PresetIndex].IsFreeCam;
+    public Vector3 LookTarget { get; set; } = new(0f, 0.4f, 0f);
 
     private float _theta;
     private float _phi = 0.88f;
@@ -129,10 +130,10 @@ public partial class OrbitCameraController : Node3D
         Vector3 right = new(Mathf.Cos(_freeYaw), 0f, -Mathf.Sin(_freeYaw));
         Vector3 move = Vector3.Zero;
 
-        if (Input.IsKeyPressed(Key.Up)) move += forward;
-        if (Input.IsKeyPressed(Key.Down)) move -= forward;
-        if (Input.IsKeyPressed(Key.Right)) move += right;
-        if (Input.IsKeyPressed(Key.Left)) move -= right;
+        if (Input.IsKeyPressed(Key.Up) || Input.IsKeyPressed(Key.W)) move += forward;
+        if (Input.IsKeyPressed(Key.Down) || Input.IsKeyPressed(Key.S)) move -= forward;
+        if (Input.IsKeyPressed(Key.Right) || Input.IsKeyPressed(Key.D)) move += right;
+        if (Input.IsKeyPressed(Key.Left) || Input.IsKeyPressed(Key.A)) move -= right;
         if (Input.IsKeyPressed(Key.Space)) move += Vector3.Up;
         if (Input.IsKeyPressed(Key.Shift)) move += Vector3.Down;
 
@@ -147,7 +148,7 @@ public partial class OrbitCameraController : Node3D
     {
         return new Vector3(
             Math.Clamp(p.X, -24.0f, 24.0f),
-            Math.Clamp(p.Y, 0.8f, 25.0f),
+            Math.Clamp(p.Y, 0.8f, 42.0f),
             Math.Clamp(p.Z, -24.0f, 24.0f)
         );
     }
@@ -166,12 +167,12 @@ public partial class OrbitCameraController : Node3D
     private void ApplyOrbitTransform()
     {
         if (Camera == null) return;
-        Vector3 pos = new(
+        Vector3 offset = new(
             _radius * Mathf.Sin(_phi) * Mathf.Sin(_theta),
             _radius * Mathf.Cos(_phi),
             _radius * Mathf.Sin(_phi) * Mathf.Cos(_theta)
         );
-        Camera.LookAtFromPosition(pos, new Vector3(0f, 0.4f, 0f), Vector3.Up);
+        Camera.LookAtFromPosition(LookTarget + offset, LookTarget, Vector3.Up);
     }
 
     private void ApplyFreeTransform()

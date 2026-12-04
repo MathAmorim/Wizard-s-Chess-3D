@@ -27,6 +27,7 @@ public partial class GameController : Node3D
     private CathedralAudio _audio = null!;
     private OrbitCameraController _cameraCtrl = null!;
     private HudController _hud = null!;
+    private Node3D _boardAnchor = null!;
     private Node3D _piecesRoot = null!;
 
     private readonly Dictionary<string, Piece3D> _pieceNodes = new();
@@ -58,7 +59,6 @@ public partial class GameController : Node3D
     private string? _dragHoverSquare;
     private float _dragDistance;
     private Vector2 _prevPointer;
-    private static readonly Plane BoardPlane = new(Vector3.Up, 0f);
 
     // Procedural animation state
     private ActiveAnimation? _activeAnim;
@@ -130,15 +130,22 @@ public partial class GameController : Node3D
             }
         }
 
+        _boardAnchor = new Node3D
+        {
+            Name = "BoardAnchor",
+            Position = _cathedral.GetBoardTopWorldOrigin()
+        };
+        AddChild(_boardAnchor);
+
         _board3D = new ChessBoard3D { Name = "ChessBoard3D" };
-        AddChild(_board3D);
+        _boardAnchor.AddChild(_board3D);
         _board3D.Build(_materials);
 
         _piecesRoot = new Node3D { Name = "Pieces" };
-        AddChild(_piecesRoot);
+        _boardAnchor.AddChild(_piecesRoot);
 
         _shatterSystem = new ShatterSystem { Name = "ShatterSystem" };
-        AddChild(_shatterSystem);
+        _boardAnchor.AddChild(_shatterSystem);
 
         _audio = new CathedralAudio { Name = "CathedralAudio" };
         AddChild(_audio);
@@ -149,6 +156,7 @@ public partial class GameController : Node3D
 
         _cameraCtrl = new OrbitCameraController { Name = "OrbitCamera" };
         AddChild(_cameraCtrl);
+        _cameraCtrl.LookTarget = _boardAnchor.GlobalPosition + new Vector3(0f, 0.4f, 0f);
         _cameraCtrl.InitializeOrientation(PlayerControlsBlackOnly());
 
         _hud = new HudController { Name = "HudController" };
@@ -1149,7 +1157,9 @@ public partial class GameController : Node3D
         Camera3D cam = _cameraCtrl.Camera;
         Vector3 origin = cam.ProjectRayOrigin(screenPos);
         Vector3 dir = cam.ProjectRayNormal(screenPos);
-        return BoardPlane.IntersectsRay(origin, dir);
+        var plane = new Plane(Vector3.Up, _boardAnchor.GlobalPosition.Y);
+        Vector3? worldHit = plane.IntersectsRay(origin, dir);
+        return worldHit.HasValue ? _boardAnchor.ToLocal(worldHit.Value) : null;
     }
 
     // -------------------------------------------------------------------------

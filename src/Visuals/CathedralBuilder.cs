@@ -26,9 +26,22 @@ public partial class CathedralBuilder : Node3D
     private sealed class FloatingCandle
     {
         public Node3D Node { get; init; } = null!;
+        public OmniLight3D? FlameLight { get; init; }
         public float BaseY { get; init; }
+        public float BaseEnergy { get; init; }
         public float Speed { get; init; }
         public float Phase { get; init; }
+    }
+
+    public Vector3 GetBoardTopWorldOrigin()
+    {
+        Node3D? guide = GetNodeOrNull<Node3D>("BoardGuideEditorOnly");
+        if (guide != null)
+        {
+            // BoardGuideEditorOnly represents the outer stone frame centered at y = -0.26 below board top (y = 0)
+            return guide.GlobalPosition + new Vector3(0f, 0.26f, 0f);
+        }
+        return Vector3.Zero;
     }
 
     public override void _Ready()
@@ -54,10 +67,28 @@ public partial class CathedralBuilder : Node3D
         {
             if (child is Node3D candleNode)
             {
+                OmniLight3D? flameLight = candleNode.GetNodeOrNull<OmniLight3D>("CandleFlameLight");
+                if (flameLight == null)
+                {
+                    flameLight = new OmniLight3D
+                    {
+                        Name = "CandleFlameLight",
+                        LightColor = Color.FromHtml("#ffcf70"),
+                        LightEnergy = 0.65f,
+                        OmniRange = 15.0f,
+                        OmniAttenuation = 1.35f,
+                        ShadowEnabled = false,
+                        Position = new Vector3(0f, 0.52f, 0f)
+                    };
+                    candleNode.AddChild(flameLight);
+                }
+
                 _candles.Add(new FloatingCandle
                 {
                     Node = candleNode,
+                    FlameLight = flameLight,
                     BaseY = candleNode.Position.Y,
+                    BaseEnergy = flameLight.LightEnergy,
                     Speed = 1.1f + (float)rng.NextDouble() * 0.8f,
                     Phase = (float)(rng.NextDouble() * Mathf.Tau)
                 });
@@ -75,6 +106,14 @@ public partial class CathedralBuilder : Node3D
             Vector3 p = c.Node.Position;
             p.Y = c.BaseY + Mathf.Sin(_elapsed * c.Speed + c.Phase) * 0.28f;
             c.Node.Position = p;
+
+            if (c.FlameLight != null && IsInstanceValid(c.FlameLight))
+            {
+                float flicker =
+                    Mathf.Sin(_elapsed * 7.3f + c.Phase * 2.1f) * 0.07f +
+                    Mathf.Sin(_elapsed * 13.7f + c.Phase * 3.7f) * 0.05f;
+                c.FlameLight.LightEnergy = c.BaseEnergy * (1f + flicker);
+            }
         }
     }
 
